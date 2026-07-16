@@ -1,0 +1,141 @@
+name: ${COMPOSE_PROJECT_NAME:-tagent}
+
+x-python-environment: &python-environment
+  DATABASE_URL: mysql+asyncmy://${MYSQL_USER:-tagent}:${MYSQL_PASSWORD:-tagent-dev-password}@mysql:3306/agent
+  REDIS_URL: redis://redis:6379/1
+  CELERY_BROKER_URL: redis://redis:6379/0
+  INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:-development-internal-jwt-secret-change-me}
+  MODEL_PROVIDER: ${MODEL_PROVIDER:-mock}
+  MOCK_MODEL_DELAY_MS: ${MOCK_MODEL_DELAY_MS:-30}
+  MOCK_MODEL_FAIL_AFTER_CHUNKS: ${MOCK_MODEL_FAIL_AFTER_CHUNKS:-0}
+  MOCK_MODEL_INTERRUPT_AFTER_CHUNKS: ${MOCK_MODEL_INTERRUPT_AFTER_CHUNKS:-0}
+  ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-20250514}
+  ANTHROPIC_TIMEOUT_SECONDS: ${ANTHROPIC_TIMEOUT_SECONDS:-60}
+  RUN_LEASE_SECONDS: ${RUN_LEASE_SECONDS:-30}
+  RUN_EVENT_RETENTION_SECONDS: ${RUN_EVENT_RETENTION_SECONDS:-3600}
+  SSE_HEARTBEAT_SECONDS: ${SSE_HEARTBEAT_SECONDS:-15}
+  OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
+  OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
+  OUTBOX_MAX_BACKOFF_SECONDS: ${OUTBOX_MAX_BACKOFF_SECONDS:-60}
+
+services:
+  mysql:
+    image: mysql:8.4.5
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-tagent}
+      MYSQL_USER: ${MYSQL_USER:-tagent}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-tagent-dev-password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-tagent-root-dev-password}
+      TZ: ${TZ:-Asia/Shanghai}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--log-bin=mysql-bin"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./infra/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  redis:
+    image: redis:8.0.3-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  agent-api:
+    build:
+      context: .
+      dockerfile: apps/agent-api/Dockerfile
+    environment: *python-environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  agent-worker:
+    build:
+      context: .
+      dockerfile: apps/agent-worker/Dockerfile
+    environment: *python-environment
+    command: ["celery", "-A", "tagent_agent_worker.tasks.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  agent-dispatcher:
+    build:
+      context: .
+      dockerfile: apps/agent-worker/Dockerfile
+    command: ["python", "-m", "tagent_agent_worker.dispatcher"]
+    environment: *python-environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  bff:
+    build:
+      context: .
+      dockerfile: apps/bff/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      PLATFORM_DATABASE_URL: mysql://${MYSQL_USER:-tagent}:${MYSQL_PASSWORD:-tagent-dev-password}@mysql:3306/platform
+      SESSION_SECRET: ${SESSION_SECRET:-development-session-secret-change-me}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:-development-internal-jwt-secret-change-me}
+      AGENT_API_URL: http://agent-api:8000
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      SESSION_IDLE_HOURS: ${SESSION_IDLE_HOURS:-12}
+      SESSION_ABSOLUTE_DAYS: ${SESSION_ABSOLUTE_DAYS:-7}
+      AUTH_LOCK_ATTEMPTS: ${AUTH_LOCK_ATTEMPTS:-5}
+      AUTH_LOCK_MINUTES: ${AUTH_LOCK_MINUTES:-15}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      agent-api:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      - bff
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+volumes:
+  mysql-data:
+  redis-data:

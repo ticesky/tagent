@@ -1,0 +1,130 @@
+# Agent 运行时模块
+
+## 1. 模块目标与不负责的范围
+
+本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为模型流并可靠保存回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理、工具循环、Skill、MCP、记忆或 RAG。
+
+## 2. 主要组件及依赖关系
+
+- Celery Worker：并发数默认 2，接收 `execute_run(run_id)`。
+- `RunLease`：竞争领取并在 Delta 写入时续租，隔离重复任务。
+- LangGraph：`load_context -> egress_guard -> call_model -> persist_answer`。
+- Provider Registry：提供 `mock` 或 `anthropic` 流。
+- MySQL：Run、消息草稿、生命周期事件和 Checkpoint 的事实来源。
+- Redis：Celery broker、取消信号和实时 Delta Stream。
+
+## 3. API 或内部接口
+
+任务接口只接受 `run_id`，用户身份、消息内容、Provider 配置均从可信数据库和进程环境读取，禁止进入 Celery 消息。关键内部接口：
+
+```text
+claim_run(run_id, worker_id, lease_seconds) -> ClaimResult
+renew_lease(run_id, worker_id) -> bool
+load_context(run_id) -> RuntimeState
+check_egress(messages) -> GuardDecision
+stream_model(state, cancel_token) -> AsyncIterator[str]
+flush_draft(run_id, content, delta) -> seq
+finish_run(run_id, outcome) -> None
+```
+
+## 4. 数据模型和状态机
+
+运行图：
+
+```text
+[load_context]
+       |
+       v
+[egress_guard] --阻断--> [persist_answer: failed]
+       | 允许
+       v
+[call_model] --流式 Delta--> [草稿 + Redis Stream]
+       |
+       v
+[persist_answer] --> [message.completed + run.completed]
+```
+
+`runtime_checkpoints` 记录 `run_id`、`stage`、版本、状态摘要、校验和与时间。边界为 `before_model` 与 `after_model`；DLP 阻断另记 `egress_blocked`（仅规则与哈希）。首轮不保存模型内部 Token 游标，也不承诺 Token 级续写。
+
+## 5. 正常流程字符图
+
+```text
+[Celery task]
+    |
+    +--条件更新领取租约------> [Run running]
+    |                              |
+    |                              +--run.started
+    |                              +--before_model Checkpoint
+    v
+[LangGraph] --通过 Egress Guard--> [Provider.stream]
+    |                                  |
+    |<---------文本块------------------+
+    |
+    +--100ms/256字符合并 Delta--> [Redis Stream]
+    +--1秒/2KB 保存草稿---------> [MySQL message]
+    +--写入 Delta 时续租----------> [MySQL run]
+    |
+    +--流结束--> [after_model Checkpoint]
+                     |
+                     +--事务保存完整消息
+                     +--message.completed
+                     +--run.completed
+                     +--清除 active_run_id
+```
+
+## 6. 失败、取消和恢复流程字符图
+
+```text
+[生成中]
+    +--收到取消信号/发现 cancelling--> [停止读取 Provider]
+    |                                     |
+    |                                     +--最后一次保存草稿
+    |                                     +--消息标记 cancelled
+    |                                     +--Run 标记 cancelled
+    |
+    +--Provider 超时/错误-------------> [消息 failed + Run failed]
+    |
+    +--进程崩溃-----------------------> [租约停止续期]
+                                           |
+                                     [租约过期扫描重投]
+                                           |
+                                      清空旧草稿
+                                           |
+                                      从头重新生成
+```
+
+恢复任务仅在旧租约过期后领取，并先清空旧草稿从头生成，不能把两次模型输出拼接；SSE 发现序号缺口时以 MySQL 草稿 Snapshot 覆盖客户端。
+
+## 7. 权限、安全、并发和幂等规则
+
+- 领取使用状态、租约时间和所有者条件更新；重复 Celery 任务最多一个获得写权限。
+- 重复任务看到未过期租约会安全确认并跳过；过期扫描补写 Outbox 后才能覆盖恢复，终态行锁防止状态倒退。
+- 取消信号只是加速通知，数据库 `cancelling` 才是可靠事实；每个模型块前后均检查。
+- 生命周期事件与 Run 状态在同一事务写入。终态提交使用唯一约束和条件更新保证幂等。
+- Checkpoint 不包含 API Key、原始命中敏感文本或不必要的完整提示词。
+- LangGraph 节点保持显式边界，后续插入工具循环时可以增加节点而不改变 Worker 租约协议。
+
+## 8. 配置项
+
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `CELERY_BROKER_URL` | `redis://redis:6379/0` | Celery broker |
+| `WORKER_CONCURRENCY` | `2` | 本地并发，控制内存压力 |
+| `RUN_LEASE_SECONDS` | `30` | 租约长度 |
+| `DRAFT_FLUSH_SECONDS` | `1` | 草稿最大保存间隔 |
+| `DRAFT_FLUSH_BYTES` | `2048` | 草稿保存字节阈值 |
+| `DELTA_FLUSH_MS` | `100` | Delta 最大合并时间 |
+| `DELTA_FLUSH_CHARS` | `256` | Delta 字符阈值 |
+
+## 9. 测试场景
+
+- 正常图节点顺序、Checkpoint 边界、草稿刷新阈值和终态事件顺序。
+- 两个 Worker 同时领取、重复投递、有效租约拒绝和租约过期恢复。
+- queued 与 running 取消，取消后无 `run.completed`。
+- 模型超时、中途失败、空响应和 DLP 阻断。
+- Worker 在不同边界崩溃，租约过期后重投并覆盖旧草稿。
+- Redis 不可用时仍保存 MySQL 草稿，客户端通过 Snapshot 恢复。
+
+## 10. 当前限制和后续扩展点
+
+首轮图是单次模型调用，不从具体 Token 继续，也不执行工具、审批或并行步骤。Checkpoint 和通用事件信封为后续稳定 attempt、`plan.*`、`step.*`、`tool.*` 事件及工具循环预留边界。

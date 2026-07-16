@@ -1,0 +1,114 @@
+# 测试策略与验收
+
+## 分层策略
+
+```text
+                    [Playwright 端到端]
+                 登录/发送/刷新/停止/退出
+                            |
+              [真实 MySQL + Redis 集成测试]
+                事务/Outbox/投递/租约/SSE
+                            |
+          +-----------------+-----------------+
+          |                                   |
+   [TypeScript 单元]                    [Python 单元]
+  认证/Reducer/契约                 领域/Provider/Runtime
+```
+
+单元测试提供快速确定性反馈；只有真实 MySQL 能验证行锁、唯一约束、`SKIP LOCKED` 和事务隔离，只有真实 Redis 能验证 Stream 与 Celery 投递。端到端使用默认 Mock Provider，避免网络、费用和外部密钥影响 CI。
+
+## 自动化范围
+
+### BFF
+
+- 正确登录、错误密码统一响应、连续 5 次失败锁定 15 分钟。
+- Session 空闲 12 小时、绝对 7 天、吊销、轮换和 Cookie 安全属性。
+- CSRF Token 与 Session 绑定，Origin 精确匹配。
+- 内部 JWT 签名、受众、60 秒过期和篡改。
+- 审计/日志不包含密码、Cookie 或 Token。
+
+### Agent API 与领域
+
+- 会话所有权和所有跨用户访问。
+- Run 幂等键、客户端消息 ID 和并发活动 Run。
+- 合法/非法状态转换，取消幂等和终态清理。
+- 同一事务的消息、Run、事件与 Outbox 原子性。
+
+### Provider 与 Runtime
+
+- Mock Delta、延迟、指定块失败、超时和取消契约。
+- DLP 四类阻断，命中时外部调用次数为零且日志无原文。
+- 租约竞争、续租、Checkpoint 和草稿阈值。
+- Worker 中断后覆盖旧草稿，不拼接两次输出。
+
+### SSE 与 Web
+
+- 重放、重复/乱序、游标过期、Snapshot 覆盖和未知事件。
+- 登录、新建会话、发送、流式回复、刷新恢复、停止和退出。
+- 登录过期、限流、模型失败和网络异常中文提示。
+- LocalStorage/SessionStorage/IndexedDB 不出现认证信息和消息正文。
+
+## 故障测试流程
+
+```text
+[创建慢速 Mock Run]
+      |
+      +--停止 Worker 容器
+      |       |
+      |       +--确认草稿停止、租约到期
+      |
+      +--启动 Worker
+              |
+              +--收到 message.snapshot 覆盖
+              +--最终内容没有旧新拼接
+```
+
+类似地，停止 Redis 验证 MySQL 草稿继续作为恢复来源；配置模型超时验证 `run.failed`；让 Dispatcher 在发布确认后、标记前退出验证重复投递被 Worker 吸收。故障测试不得依赖破坏性 Docker 清理。
+
+## 命令
+
+```bash
+make lint
+make typecheck
+make test
+make test-integration
+make compose-check
+make build
+make test-e2e
+make verify
+```
+
+CI 建议先并行执行静态检查与单元测试，再启动基础设施跑集成测试，最后构建镜像并跑 Playwright。失败时保留已脱敏日志、截图和 Trace，不保留真实用户数据。
+
+## 契约一致性
+
+FastAPI OpenAPI 是 Python 领域 API 的来源；当前 TypeScript 契约以人工同步和类型检查校验，后续接入生成器后要求生成结果无差异。事件 Schema 在 `packages/event-contracts` 中定义，未知事件必须可解析信封并被旧前端忽略。
+
+```text
+[FastAPI OpenAPI] --人工同步/类型检查--> [api-contracts TypeScript]
+       |                              |
+       +---------CI diff--------------+
+
+[Python 事件样例] --> [JSON 黄金文件] <-- [Zod Schema]
+```
+
+## 完成验收
+
+- `docker compose up --build -d` 后所有必要服务健康。
+- 无 Anthropic Key 时 Mock 模式可完成聊天。
+- 相同幂等键不重复；同会话并发 Run 一个成功、一个 `RUN_ACTIVE`。
+- 跨用户 Thread、Run、消息和 SSE 均不可访问。
+- 停止后保留部分回复且没有完成事件。
+- SSE 断线/刷新恢复，过期游标以 Snapshot 覆盖。
+- Worker 中断重投后不拼接旧草稿。
+- 全部质量命令、镜像构建和 Playwright 通过。
+- 中文文档与代码改动同步，无真实密钥，资源目标低于 15GB。
+
+## 手工冒烟清单
+
+1. 创建管理员，错误登录 5 次验证锁定，再用新测试用户验证正常登录。
+2. 新建两个会话，分别发送消息并观察可并行运行。
+3. 同一会话快速重复提交，确认只创建一个有效 Run。
+4. 生成中刷新页面、断网再联网，确认内容恢复且不重复。
+5. 点击停止，确认状态为已停止且内容稳定。
+6. 退出后使用后退按钮，确认旧消息不会显示且 API 返回未认证。

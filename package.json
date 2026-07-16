@@ -1,0 +1,21 @@
+{
+  "name": "tagent",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": "24.x",
+    "pnpm": "11.9.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "dev": "pnpm --parallel --filter @tagent/web --filter @tagent/bff dev",
+    "format:check": "pnpm -r --if-present format:check",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "pnpm --filter @tagent/web test:e2e",
+    "contracts:check": "pnpm --filter @tagent/event-contracts test && pnpm --filter @tagent/api-contracts typecheck && uv run python -m tagent_agent_api.openapi_export --check",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm contracts:check"
+  }
+}

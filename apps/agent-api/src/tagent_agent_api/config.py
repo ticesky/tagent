@@ -1,0 +1,25 @@
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Agent API 配置；生产环境由容器 Secret 注入敏感值。"""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "sqlite+aiosqlite:///./tagent-agent.db"
+    redis_url: str = "redis://localhost:6379/1"
+    celery_broker_url: str = "redis://localhost:6379/0"
+    internal_jwt_secret: str = Field(min_length=32, default="development-internal-secret-change-me")
+    internal_jwt_audience: str = "tagent-agent-api"
+    internal_jwt_issuer: str = "tagent-bff"
+    run_event_retention_seconds: int = 3600
+    sse_heartbeat_seconds: int = 15
+    sse_poll_seconds: float = 0.2
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

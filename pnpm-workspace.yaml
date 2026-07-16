@@ -1,0 +1,16 @@
+packages:
+  - apps/web
+  - apps/bff
+  - packages/*
+
+allowBuilds:
+  '@nestjs/core': true
+  argon2: true
+  esbuild: true
+
+confirmModulesPurge: false
+
+onlyBuiltDependencies:
+  - '@nestjs/core'
+  - argon2
+  - esbuild

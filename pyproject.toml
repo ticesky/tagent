@@ -1,0 +1,44 @@
+[project]
+name = "tagent-workspace"
+version = "0.1.0"
+description = "企业级单 Agent 平台 Python 工作区"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv.workspace]
+members = ["apps/agent-api", "apps/agent-worker"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["apps/agent-api/src", "apps/agent-worker/src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+ignore = ["S101", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["apps/agent-api/tests", "apps/agent-worker/tests"]
+markers = [
+  "integration: 需要 MySQL 和 Redis 的集成测试",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+disallow_untyped_calls = false
+plugins = ["pydantic.mypy"]
+mypy_path = ["apps/agent-api/src", "apps/agent-worker/src"]
+files = ["apps/agent-api/src", "apps/agent-worker/src"]
+
+[[tool.mypy.overrides]]
+module = ["celery", "celery.*"]
+ignore_missing_imports = true
+disallow_untyped_decorators = false

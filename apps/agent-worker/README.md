@@ -1,0 +1,13 @@
+# Agent Worker
+
+本应用包含 MySQL Outbox Dispatcher、Celery Worker、LangGraph 运行边界、租约与恢复逻辑，
+以及 Mock/Anthropic 模型 Provider。它不暴露浏览器接口。详细设计见
+[任务投递](../../docs/modules/task-dispatch.md)、[Agent 运行时](../../docs/modules/agent-runtime.md)
+与 [模型 Provider](../../docs/modules/model-provider.md)。
+
+本地启动：
+
+```text
+uv run --package tagent-agent-worker celery -A tagent_agent_worker.tasks:celery_app worker --concurrency=2
+uv run --package tagent-agent-worker python -m tagent_agent_worker.dispatcher
+```
