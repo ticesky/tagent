@@ -1,7 +1,7 @@
 FROM node:24.4.1-alpine AS build
 RUN corepack enable
 WORKDIR /workspace
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 COPY apps/bff/package.json apps/bff/package.json
 COPY packages packages
 RUN pnpm install --frozen-lockfile --filter @tagent/bff...

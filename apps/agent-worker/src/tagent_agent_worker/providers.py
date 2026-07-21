@@ -1,10 +1,9 @@
 import asyncio
-import json
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
+from pydantic import SecretStr
 
 from .config import WorkerSettings
 
@@ -49,39 +48,92 @@ class MockProvider(ModelProvider):
             yield chunk
 
 
+def _load_chat_anthropic() -> Any:
+    try:
+        from langchain_anthropic import ChatAnthropic
+    except ImportError as exc:
+        raise RuntimeError("MODEL_PROVIDER_UNAVAILABLE:LANGCHAIN_ANTHROPIC_MISSING") from exc
+    return ChatAnthropic
+
+
+def _build_chat_anthropic(settings: WorkerSettings) -> Any:
+    chat_anthropic = _load_chat_anthropic()
+    api_key = SecretStr(settings.anthropic_api_key) if settings.anthropic_api_key else None
+    base_kwargs: dict[str, Any] = {
+        "temperature": 0.0,
+        "base_url": settings.anthropic_base_url,
+        # LangChain 负责兼容 Anthropic SDK 和兼容网关；这里仍保留超时配置，避免外部调用无限挂起。
+        "timeout": settings.anthropic_timeout_seconds,
+        "stop": None,
+    }
+    if api_key is not None:
+        base_kwargs["api_key"] = api_key
+
+    # 不同 langchain-anthropic 版本在模型字段上存在 model/model_name 差异；
+    # 这里做一次窄范围兼容，避免升级依赖时影响 Run/SSE/租约等平台层协议。
+    candidate_kwargs = (
+        {"model_name": settings.anthropic_model, **base_kwargs},
+        {"model": settings.anthropic_model, **base_kwargs},
+        {"model_name": settings.anthropic_model, **{**base_kwargs, "timeout": None}},
+        {"model": settings.anthropic_model, **{**base_kwargs, "timeout": None}},
+    )
+    last_error: TypeError | None = None
+    for kwargs in candidate_kwargs:
+        try:
+            return chat_anthropic(**kwargs)
+        except TypeError as exc:
+            last_error = exc
+    raise RuntimeError("MODEL_PROVIDER_UNAVAILABLE:CHAT_ANTHROPIC_INIT") from last_error
+
+
+def _normalize_messages(messages: list[Message]) -> list[dict[str, str]]:
+    """转成 LangChain 可识别的通用 chat dict，避免 Provider 层依赖具体消息类。"""
+    return [
+        {"role": item.get("role") or "user", "content": item.get("content") or ""}
+        for item in messages
+    ]
+
+
+def _extract_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(_extract_text(item) for item in value)
+    if isinstance(value, dict):
+        text = value.get("text")
+        if isinstance(text, str):
+            return text
+        return _extract_text(value.get("content") or value.get("delta"))
+
+    text = getattr(value, "text", None)
+    if isinstance(text, str):
+        return text
+    content = getattr(value, "content", None)
+    if content is not None and content is not value:
+        return _extract_text(content)
+    return ""
+
+
 class AnthropicProvider(ModelProvider):
     def __init__(self, settings: WorkerSettings) -> None:
         self.settings = settings
+        self._model = _build_chat_anthropic(settings)
 
     async def stream(
         self, messages: list[Message], config: dict[str, Any] | None = None
     ) -> AsyncIterator[str]:
         if not self.settings.anthropic_api_key:
             raise RuntimeError("MODEL_CREDENTIAL_MISSING")
-        url = f"{self.settings.anthropic_base_url.rstrip('/')}/v1/messages"
-        headers = {
-            "x-api-key": self.settings.anthropic_api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        }
-        body: dict[str, Any] = {
-            "model": self.settings.anthropic_model,
-            "max_tokens": int((config or {}).get("max_tokens", 4096)),
-            "stream": True,
-            "messages": messages,
-        }
-        timeout = httpx.Timeout(self.settings.anthropic_timeout_seconds)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream("POST", url, headers=headers, json=body) as response:
-                response.raise_for_status()
-                async for line in response.aiter_lines():
-                    if not line.startswith("data: ") or line == "data: [DONE]":
-                        continue
-                    event = json.loads(line.removeprefix("data: "))
-                    if event.get("type") == "content_block_delta":
-                        text = event.get("delta", {}).get("text")
-                        if text:
-                            yield str(text)
+
+        max_tokens = int((config or {}).get("max_tokens", 4096))
+        # LangChain 只接管厂商协议兼容；流式块仍在 Worker 中转成我们的 SSE、草稿和快照。
+        runnable = self._model.bind(max_tokens=max_tokens)
+        async for chunk in runnable.astream(_normalize_messages(messages)):
+            text = _extract_text(chunk)
+            if text:
+                yield text
 
 
 def build_provider(settings: WorkerSettings) -> ModelProvider:

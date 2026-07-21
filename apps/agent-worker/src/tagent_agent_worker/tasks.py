@@ -11,11 +11,11 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from uuid6 import uuid7
 
-from tagent_agent_api.database import session_factory
 from tagent_agent_api.events import append_event, publish_realtime_event
 from tagent_agent_api.models import Message, Run, RuntimeCheckpoint, Thread, now_utc
 
 from .config import get_worker_settings
+from .database import session_factory
 from .graph import build_runtime_graph
 from .providers import build_provider
 
@@ -257,7 +257,12 @@ async def finalize_cancelled(run_id: str, content: str, redis: Redis) -> None:
 
 async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
     raw_code = str(exc).split(":", 1)[0][:100]
-    if raw_code not in {"DLP_BLOCKED", "MOCK_MODEL_FAILURE", "MODEL_CREDENTIAL_MISSING"}:
+    if raw_code not in {
+        "DLP_BLOCKED",
+        "MOCK_MODEL_FAILURE",
+        "MODEL_CREDENTIAL_MISSING",
+        "MODEL_PROVIDER_UNAVAILABLE",
+    }:
         if isinstance(exc, httpx.TimeoutException):
             raw_code = "MODEL_TIMEOUT"
         elif isinstance(exc, httpx.HTTPStatusError):

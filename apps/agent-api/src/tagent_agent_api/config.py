@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     sse_heartbeat_seconds: int = 15
     sse_poll_seconds: float = 0.2
 
+    @property
+    def normalized_database_url(self) -> str:
+        """兼容旧的 asyncmy 连接串；首轮开发环境允许沿用现有 .env。"""
+        return self.database_url.replace("mysql+asyncmy://", "mysql+aiomysql://", 1)
+
 
 @lru_cache
 def get_settings() -> Settings:

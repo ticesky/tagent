@@ -4,10 +4,10 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from uuid6 import uuid7
 
-from tagent_agent_api.database import create_schema, session_factory
 from tagent_agent_api.models import OutboxEvent, Run
 
 from .config import get_worker_settings
+from .database import create_schema, session_factory
 from .tasks import execute_run_task
 
 settings = get_worker_settings()

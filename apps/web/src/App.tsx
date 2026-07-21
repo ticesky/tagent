@@ -5,6 +5,15 @@ import { reduceRun, initialStream } from "./runReducer";
 import { consumeRunEvents } from "./sse";
 import type { User } from "./types";
 
+let initialAuthCheck: Promise<User | null> | null = null;
+
+function bootstrapAuth(): Promise<User | null> {
+  // 开发模式下 React StrictMode 会重复执行初始化 effect；
+  // 用模块级 Promise 合并请求，避免未登录页面出现两组 /me 探测。
+  initialAuthCheck ??= api.me().catch(() => null);
+  return initialAuthCheck;
+}
+
 export function App() {
   const client = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
@@ -15,11 +24,10 @@ export function App() {
   const abort = useRef<AbortController | null>(null);
   const followingRun = useRef<string | null>(null);
   useEffect(() => {
-    void api
-      .bootstrapCsrf()
-      .then(() => api.me())
-      .then(setUser)
-      .catch(() => undefined)
+    void bootstrapAuth()
+      .then((currentUser) => {
+        if (currentUser) setUser(currentUser);
+      })
       .finally(() => setAuthReady(true));
   }, []);
   const threads = useQuery({
@@ -88,9 +96,10 @@ export function App() {
     if (!selected) return;
     setError("");
     try {
-      const run = await api.createRun(selected, content);
+      await api.createRun(selected, content);
       await Promise.all([messages.refetch(), threads.refetch()]);
-      await follow(run.id);
+      // 新 run 的 SSE 由线程列表里的 active_run_id 驱动 follow，
+      // 避免这里再发起一次重复订阅把正在建立的连接主动 abort。
     } catch (e) {
       setError(
         (e as Error).message === "RUN_ACTIVE"

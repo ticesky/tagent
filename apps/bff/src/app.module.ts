@@ -23,15 +23,16 @@ import { CONFIG, POOL } from "./tokens.js";
 @Controller()
 class ProxyController {
   constructor(
+    @Inject(AuthService)
     private readonly auth: AuthService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
-  @Get("/health") health(): { status: string } {
+  @Get("health") health(): { status: string } {
     return { status: "ok" };
   }
 
-  @All("/api/v1/*path")
+  @All("api/v1/*")
   async proxy(
     @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,

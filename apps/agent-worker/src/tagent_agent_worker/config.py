@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,13 +10,28 @@ class WorkerSettings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./tagent-agent.db"
     redis_url: str = "redis://localhost:6379/1"
     celery_broker_url: str = "redis://localhost:6379/0"
-    model_provider: str = "mock"
+    # 兼容旧环境里直接写 AGENT_MODEL=anthropic:xxx 的方式，同时保留显式 MODEL_PROVIDER。
+    model_provider: str = Field(
+        default="mock",
+        validation_alias=AliasChoices("MODEL_PROVIDER", "AGENT_PROVIDER"),
+    )
+    agent_model: str | None = Field(default=None, validation_alias="AGENT_MODEL", exclude=True)
     mock_model_delay_ms: int = 30
     mock_model_fail_after_chunks: int = 0
     mock_model_interrupt_after_chunks: int = 0
-    anthropic_base_url: str = "https://api.anthropic.com"
-    anthropic_api_key: str = ""
-    anthropic_model: str = "claude-sonnet-4-20250514"
+    # 支持 Anthropic 专用变量，也兼容用户习惯的 BASE_URL / API_KEY 简写。
+    anthropic_base_url: str = Field(
+        default="https://api.anthropic.com",
+        validation_alias=AliasChoices("ANTHROPIC_BASE_URL", "BASE_URL"),
+    )
+    anthropic_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("ANTHROPIC_API_KEY", "API_KEY"),
+    )
+    anthropic_model: str = Field(
+        default="claude-sonnet-4-20250514",
+        validation_alias=AliasChoices("ANTHROPIC_MODEL", "MODEL"),
+    )
     anthropic_timeout_seconds: int = 60
     run_lease_seconds: int = 30
     draft_flush_seconds: float = 1.0
@@ -25,6 +41,19 @@ class WorkerSettings(BaseSettings):
     outbox_batch_size: int = 20
     outbox_poll_ms: int = 500
     outbox_max_backoff_seconds: int = 60
+
+    @model_validator(mode="after")
+    def _apply_agent_model_alias(self) -> "WorkerSettings":
+        # 允许用 AGENT_MODEL 一条变量同时描述供应商和模型名。
+        if self.agent_model:
+            provider, separator, model = self.agent_model.partition(":")
+            if provider.strip():
+                self.model_provider = provider.strip()
+            if separator and model.strip():
+                self.anthropic_model = model.strip()
+            elif self.agent_model.strip():
+                self.anthropic_model = self.agent_model.strip()
+        return self
 
 
 @lru_cache

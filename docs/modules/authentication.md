@@ -100,7 +100,7 @@
 | `SESSION_SECRET` | 无 | Session 派生密钥，至少 32 字节 |
 | `INTERNAL_JWT_SECRET` | 无 | 内部 JWT 签名密钥，至少 32 字节 |
 | `COOKIE_SECURE` | `false` | HTTPS 环境必须为 `true` |
-| `ALLOWED_ORIGINS` | `http://localhost:8080` | 逗号分隔的精确 Origin |
+| `ALLOWED_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080,http://[::1]:8080` | 逗号分隔的精确 Origin；本地开发同时允许 localhost、IPv4 和 IPv6 回环地址 |
 | `SESSION_IDLE_HOURS` | `12` | 空闲有效期 |
 | `SESSION_ABSOLUTE_DAYS` | `7` | 绝对有效期 |
 | `AUTH_LOCK_ATTEMPTS` | `5` | 锁定阈值 |

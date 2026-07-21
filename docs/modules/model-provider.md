@@ -2,13 +2,13 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块以统一流式接口隔离模型供应商，并在任何外部请求前执行首轮 Egress Guard。它提供可重复测试的 Mock Provider 和 Anthropic Messages API 兼容 Provider；不负责 Prompt 管理、模型路由、费用结算、工具调用、内容审核或完整企业 DLP。
+本模块以统一流式接口隔离模型供应商，并在任何外部请求前执行首轮 Egress Guard。它提供可重复测试的 Mock Provider 和基于 LangChain 的 Anthropic 兼容 Provider；不负责 Prompt 管理、模型路由、费用结算、工具调用、内容审核或完整企业 DLP。
 
 ## 2. 主要组件及依赖关系
 
 - `ModelProvider` 协议：统一能力、健康检查、计数和流式输出。
 - `MockProvider`：开发、CI、延迟、失败与中断注入。
-- `AnthropicProvider`：HTTP 流式调用兼容 Endpoint。
+- `AnthropicProvider`：通过 LangChain 的 `ChatAnthropic` 适配兼容 Endpoint。
 - `EgressGuard`：在外发前匹配私钥、Bearer Token、常见 API Key 和数据库连接串。
 - Runtime：只依赖协议，不识别具体 SDK 响应类型。
 
@@ -21,7 +21,7 @@ healthcheck() -> HealthStatus
 capabilities() -> ProviderCapabilities
 ```
 
-`stream` 只产出规范化文本 Delta；供应商错误映射为 `MODEL_TIMEOUT`、`MODEL_AUTH_FAILED`、`MODEL_RATE_LIMITED`、`MODEL_UNAVAILABLE`、`MODEL_PROTOCOL_ERROR`。健康检查不得把用户消息发给供应商。
+`stream` 只产出规范化文本 Delta；内部可通过 LangChain 处理厂商 SDK 差异，但对上层仍保持同一条流式契约。供应商错误映射为 `MODEL_TIMEOUT`、`MODEL_AUTH_FAILED`、`MODEL_RATE_LIMITED`、`MODEL_UNAVAILABLE`、`MODEL_PROTOCOL_ERROR`。健康检查不得把用户消息发给供应商。
 
 ## 4. 数据模型和状态机
 
@@ -48,7 +48,7 @@ Mock 配置由每次运行读取并冻结，避免生成途中环境变化造成
                               +----------+----------+
                               |                     |
                               v                     v
-                         [Mock Provider]      [Anthropic API]
+                         [Mock Provider]      [LangChain ChatAnthropic]
                               |                     |
                               +----------+----------+
                                          | 规范化 Delta
@@ -66,7 +66,7 @@ Mock 配置由每次运行读取并冻结，避免生成途中环境变化造成
     |                       +--Run failed: DLP_BLOCKED
     |
 [Provider.stream]
-    +--超时/5xx/限流--> [规范化错误] --> [Runtime 终止本次执行]
+    +--超时/5xx/限流/SDK异常--> [规范化错误] --> [Runtime 终止本次执行]
     +--取消信号-------> [关闭响应流] --> [Runtime 保存部分草稿]
     +--协议异常-------> [MODEL_PROTOCOL_ERROR]
 
@@ -93,8 +93,11 @@ Mock 配置由每次运行读取并冻结，避免生成途中环境变化造成
 | `MOCK_MODEL_FAIL_AFTER_CHUNKS` | `0` | 大于 0 时在指定块后失败 |
 | `MOCK_MODEL_INTERRUPT_AFTER_CHUNKS` | `0` | 大于 0 时在指定块前模拟连接中断 |
 | `ANTHROPIC_BASE_URL` | 官方地址 | 兼容 Endpoint 根地址 |
+| `BASE_URL` | 官方地址 | `ANTHROPIC_BASE_URL` 的兼容别名 |
 | `ANTHROPIC_API_KEY` | 空 | Anthropic 模式必填 |
+| `API_KEY` | 空 | `ANTHROPIC_API_KEY` 的兼容别名 |
 | `ANTHROPIC_MODEL` | 部署指定 | 模型名 |
+| `AGENT_MODEL` | 空 | 可写成 `anthropic:Claude Sonnet 4.6` 这种组合格式 |
 | `ANTHROPIC_TIMEOUT_SECONDS` | `60` | 总超时 |
 
 ## 9. 测试场景
@@ -108,4 +111,4 @@ Mock 配置由每次运行读取并冻结，避免生成途中环境变化造成
 
 ## 10. 当前限制和后续扩展点
 
-首轮仅支持文本消息、Mock 与 Anthropic 兼容 API；Token 计数可使用供应商近似算法，不作为计费依据。后续可增加模型路由、视觉输入、工具能力、重试预算和完整结构化 DLP，但仍维持统一协议。
+首轮仅支持文本消息、Mock 与 LangChain 适配的 Anthropic 兼容 API；Token 计数可使用供应商近似算法，不作为计费依据。后续可增加模型路由、视觉输入、工具能力、重试预算和完整结构化 DLP，但仍维持统一协议。

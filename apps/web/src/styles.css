@@ -96,6 +96,7 @@ aside footer button {
 .chat {
   display: flex;
   flex-direction: column;
+  max-height: 100vh;
   min-width: 0;
 }
 .messages {

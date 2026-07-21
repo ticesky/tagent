@@ -14,13 +14,14 @@ import type { AppConfig } from "./config.js";
 import { randomToken } from "./security.js";
 import { CONFIG } from "./tokens.js";
 
-@Controller("/api/v1/auth")
+@Controller("api/v1/auth")
 export class AuthController {
   constructor(
+    @Inject(AuthService)
     private readonly auth: AuthService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
-  @Get("/csrf") async csrf(
+  @Get("csrf") async csrf(
     @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
   ) {
@@ -43,7 +44,7 @@ export class AuthController {
     });
     return reply.send({ csrf_token: token });
   }
-  @Post("/login") async login(
+  @Post("login") async login(
     @Body() body: { username?: string; password?: string },
     @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
@@ -66,10 +67,10 @@ export class AuthController {
     });
     return reply.send({ user: result.user, csrf_token: result.csrf });
   }
-  @Get("/me") async me(@Req() request: FastifyRequest) {
+  @Get("me") async me(@Req() request: FastifyRequest) {
     return (await this.auth.authenticate(request.cookies.tagent_session)).user;
   }
-  @Post("/logout") async logout(
+  @Post("logout") async logout(
     @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
   ) {

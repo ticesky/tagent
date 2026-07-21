@@ -9,7 +9,7 @@
 - Celery Worker：并发数默认 2，接收 `execute_run(run_id)`。
 - `RunLease`：竞争领取并在 Delta 写入时续租，隔离重复任务。
 - LangGraph：`load_context -> egress_guard -> call_model -> persist_answer`。
-- Provider Registry：提供 `mock` 或 `anthropic` 流。
+- Provider Registry：提供 `mock` 或 `anthropic` 流；其中 Anthropic 由 LangChain 适配器承接兼容网关差异。
 - MySQL：Run、消息草稿、生命周期事件和 Checkpoint 的事实来源。
 - Redis：Celery broker、取消信号和实时 Delta Stream。
 
@@ -56,7 +56,7 @@ finish_run(run_id, outcome) -> None
     |                              +--run.started
     |                              +--before_model Checkpoint
     v
-[LangGraph] --通过 Egress Guard--> [Provider.stream]
+[LangGraph] --通过 Egress Guard--> [LangChain ChatAnthropic]
     |                                  |
     |<---------文本块------------------+
     |

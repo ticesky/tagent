@@ -21,11 +21,12 @@ function uuid7(): string {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const hasBody = init.body !== undefined && init.body !== null;
   const response = await fetch(`/api/v1${path}`, {
     ...init,
     credentials: "include",
     headers: {
-      "content-type": "application/json",
+      ...(hasBody ? { "content-type": "application/json" } : {}),
       ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
       ...init.headers,
     },

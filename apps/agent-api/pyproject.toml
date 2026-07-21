@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Tagent 会话、消息与运行领域接口"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "asyncmy==0.2.10",
+  "aiomysql==0.2.0",
   "cryptography==45.0.5",
   "fastapi==0.116.1",
   "greenlet==3.2.3",
