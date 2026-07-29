@@ -1,7 +1,17 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -105,3 +115,36 @@ class RuntimeCheckpoint(Base):
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
     checksum: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class SkillPackage(Base):
+    __tablename__ = "skill_packages"
+    __table_args__ = (
+        UniqueConstraint(
+            "scope",
+            "org_id",
+            "user_id",
+            "skill_key",
+            "version",
+            name="uq_skill_scope_version",
+        ),
+        Index("ix_skill_scope_enabled", "scope", "org_id", "user_id", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    # 三类 Skill 共用同一张表：system 不绑定 owner，org 绑定 org_id，user 绑定 user_id。
+    # 这样后续上传、启停、灰度和审计只需要维护一套版本语义。
+    scope: Mapped[str] = mapped_column(String(20))
+    org_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    skill_key: Mapped[str] = mapped_column(String(100))
+    version: Mapped[str] = mapped_column(String(50), default="1.0.0")
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    trigger_keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
+    always_on: Mapped[bool] = mapped_column(default=False)
+    content_blob: Mapped[bytes] = mapped_column(LargeBinary(length=1024 * 1024))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

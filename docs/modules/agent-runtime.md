@@ -2,14 +2,15 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为工具状态、模型流和可靠回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查、最小工具循环和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理、Skill、MCP、长期记忆或 RAG。
+本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为 Skill 上下文、工具状态、模型流和可靠回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查、Skill 匹配、工具/MCP 循环和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理、长期记忆或 RAG。
 
 ## 2. 主要组件及依赖关系
 
 - Celery Worker：并发数默认 2，接收 `execute_run(run_id)`。
 - `RunLease`：竞争领取并在 Delta 写入时续租，隔离重复任务。
-- LangGraph：`load_context -> egress_guard -> tool_loop -> call_model -> persist_answer`。
-- Tool Loop：在模型调用前执行内置 `calculator`，发出 `tool.*` 和 `approval.required` 事件。
+- LangGraph：`load_context -> egress_guard -> skill_context -> tool_loop -> call_model -> persist_answer`。
+- Skill Context：加载 `system/org/user` 三类 Skill，发出 `skill.*` 事件。
+- Tool Loop：在模型调用前执行内置 `calculator` 或 MCP 工具，发出 `tool.*` 和 `approval.required` 事件。
 - Provider Registry：提供 `mock` 或 `anthropic` 流；其中 Anthropic 由 LangChain 适配器承接兼容网关差异。
 - MySQL：Run、消息草稿、生命周期事件、工具状态事件和 Checkpoint 的事实来源。
 - Redis：Celery broker、取消信号和实时 Delta Stream。
@@ -25,6 +26,7 @@ load_context(run_id) -> RuntimeState
 check_egress(messages) -> GuardDecision
 stream_model(state, cancel_token) -> AsyncIterator[str]
 maybe_run_tool_loop(run_id, messages, cancel_token) -> messages | cancelled
+maybe_apply_skill_context(run_id, messages, org_id, user_id) -> messages
 flush_draft(run_id, content, delta) -> seq
 finish_run(run_id, outcome) -> None
 ```
@@ -39,6 +41,9 @@ finish_run(run_id, outcome) -> None
        v
 [egress_guard] --阻断--> [persist_answer: failed]
        | 允许
+       v
+[skill_context] --Skill失败/DLP阻断--> [persist_answer: failed]
+       | 无Skill或Skill完成
        v
 [tool_loop] --工具失败/审批阻断--> [persist_answer: failed]
        | 无工具或工具完成
@@ -61,7 +66,11 @@ finish_run(run_id, outcome) -> None
     |                              +--run.started
     |                              +--before_model Checkpoint
     v
-[LangGraph] --通过 Egress Guard--> [Tool Loop]
+[LangGraph] --通过 Egress Guard--> [Skill Context]
+    |                                  |
+    |                                  +--skill.matched/failed
+    v                                  v
+[Tool Loop] <-------------------- [Skill system context]
     |                                  |
     |                                  +--tool.requested/started/completed
     |                                  |
@@ -94,6 +103,8 @@ finish_run(run_id, outcome) -> None
     |
     +--Provider 超时/错误-------------> [消息 failed + Run failed]
     |
+    +--Skill加载/DLP阻断--------------> [skill.failed + Run failed]
+    |
     +--工具参数/超时/DLP/审批阻断-----> [tool.failed + Run failed]
     |
     +--进程崩溃-----------------------> [租约停止续期]
@@ -114,7 +125,9 @@ finish_run(run_id, outcome) -> None
 - 取消信号只是加速通知，数据库 `cancelling` 才是可靠事实；每个模型块前后均检查。
 - 生命周期事件与 Run 状态在同一事务写入。终态提交使用唯一约束和条件更新保证幂等。
 - 工具状态事件先落 MySQL 再发布 Redis，避免事务回滚后前端看到幽灵工具状态。
+- Skill 匹配事件先落 MySQL 再发布 Redis，事件不包含 Skill 正文。
 - 工具结果回灌模型前再次做 DLP；命中后只记录规则编号和哈希，不写敏感原文。
+- Skill 正文注入模型前做 DLP；命中后只记录规则编号和哈希，不写敏感原文。
 - Checkpoint 不包含 API Key、原始命中敏感文本或不必要的完整提示词。
 - LangGraph 节点保持显式边界；后续 Skill、MCP 和远程工具继续沿用同一租约协议。
 
@@ -132,6 +145,12 @@ finish_run(run_id, outcome) -> None
 | `TOOL_EXECUTION_ENABLED` | `true` | 是否启用内置工具循环 |
 | `TOOL_TIMEOUT_SECONDS` | `10` | 单次工具执行超时 |
 | `TOOL_REQUIRE_APPROVAL` | `false` | 是否强制工具进入审批阻断 |
+| `MCP_ENABLED` | `true` | 是否启用 MCP 工具 |
+| `MCP_SERVERS_JSON` | `[]` | MCP Server 配置 |
+| `SKILL_ENABLED` | `true` | 是否启用 Skill 匹配 |
+| `SKILL_ROOT_DIR` | `skills` | 文件 Skill 根目录 |
+| `SKILL_MAX_MATCHES` | `5` | 单次 Run 最大命中 Skill 数 |
+| `SKILL_MAX_CONTENT_CHARS` | `8000` | 单个 Skill 最大正文字符数 |
 
 ## 9. 测试场景
 
@@ -140,9 +159,11 @@ finish_run(run_id, outcome) -> None
 - queued 与 running 取消，取消后无 `run.completed`。
 - 模型超时、中途失败、空响应和 DLP 阻断。
 - 工具正常完成、审批阻断、参数非法、超时、DLP 阻断和取消竞态。
+- MCP stdio、streamable HTTP、协议错误和远端失败。
+- 三类 Skill 匹配、覆盖、DLP 阻断和上下文注入。
 - Worker 在不同边界崩溃，租约过期后重投并覆盖旧草稿。
 - Redis 不可用时仍保存 MySQL 草稿，客户端通过 Snapshot 恢复。
 
 ## 10. 当前限制和后续扩展点
 
-当前图仍是单工具、单模型调用，不从具体 Token 继续，也不执行并行步骤。工具循环仅包含内置 `calculator` 和审批阻断，不包含 Skill、MCP、远程工具或人工审批 API。Checkpoint 和通用事件信封为后续稳定 attempt、`plan.*`、`step.*`、更多 `tool.*` 事件及工具循环预留边界。
+当前图仍是单工具、单模型调用，不从具体 Token 继续，也不执行并行步骤。MCP 是短会话调用，Skill 管理 UI 和人工审批 API 尚未实现。Checkpoint 和通用事件信封为后续稳定 attempt、`plan.*`、`step.*`、更多 `tool.*` / `skill.*` 事件及工具循环预留边界。

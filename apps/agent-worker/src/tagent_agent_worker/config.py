@@ -44,6 +44,12 @@ class WorkerSettings(BaseSettings):
     tool_execution_enabled: bool = True
     tool_timeout_seconds: float = 10.0
     tool_require_approval: bool = False
+    mcp_enabled: bool = True
+    mcp_servers_json: str = "[]"
+    skill_enabled: bool = True
+    skill_root_dir: str = "skills"
+    skill_max_matches: int = 5
+    skill_max_content_chars: int = 8000
 
     @model_validator(mode="after")
     def _apply_agent_model_alias(self) -> "WorkerSettings":

@@ -160,6 +160,11 @@ article p {
   gap: 8px;
   padding: 0 max(24px, 12vw) 10px;
 }
+.skill-timeline {
+  display: grid;
+  gap: 8px;
+  padding: 0 max(24px, 12vw) 10px;
+}
 .tool-event {
   display: grid;
   gap: 4px;
@@ -170,16 +175,28 @@ article p {
   font-size: 13px;
   padding: 10px 12px;
 }
+.skill-event {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #d9d4ff;
+  border-radius: 10px;
+  background: #fbfaff;
+  color: #5546a3;
+  font-size: 13px;
+  padding: 10px 12px;
+}
 .tool-event.completed {
   border-color: #b7e4c7;
   color: #236a3b;
 }
 .tool-event.failed,
-.tool-event.approval-required {
+.tool-event.approval-required,
+.skill-event.failed {
   border-color: #f6c6c2;
   color: #b42318;
 }
-.tool-event small {
+.tool-event small,
+.skill-event small {
   color: #6a748b;
 }
 .login .error {

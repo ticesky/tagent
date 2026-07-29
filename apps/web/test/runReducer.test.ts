@@ -167,4 +167,32 @@ describe("运行事件Reducer", () => {
       message: "工具需要人工审批才能执行",
     });
   });
+
+  it("Skill匹配事件会进入Skill状态区", () => {
+    const skill = reduceRun(initialStream, {
+      id: "1",
+      seq: 1,
+      schema_version: "1.0",
+      type: "skill.matched",
+      run_id: "run",
+      thread_id: "thread",
+      payload: {
+        skill_key: "writer",
+        scope: "user",
+        name: "写作助手",
+        version: "1.0.0",
+        reason: "explicit",
+        status: "matched",
+        content_hash: "hash",
+      },
+    });
+
+    expect(skill.skillEvents).toHaveLength(1);
+    expect(skill.skillEvents[0]).toMatchObject({
+      skillKey: "writer",
+      scope: "user",
+      status: "matched",
+      reason: "explicit",
+    });
+  });
 });

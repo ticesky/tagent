@@ -3,6 +3,7 @@ import {
   approvalRequiredPayloadSchema,
   eventEnvelopeSchema,
   isKnownEventType,
+  skillMatchedPayloadSchema,
   toolCompletedPayloadSchema,
   toolRequestedPayloadSchema,
 } from "../src/index.js";
@@ -26,6 +27,7 @@ describe("SSE 事件契约", () => {
   it("接受工具和审批事件作为已知事件", () => {
     expect(isKnownEventType("tool.started")).toBe(true);
     expect(isKnownEventType("approval.required")).toBe(true);
+    expect(isKnownEventType("skill.matched")).toBe(true);
   });
 
   it("接受工具事件的稳定载荷结构", () => {
@@ -56,6 +58,17 @@ describe("SSE 事件契约", () => {
         risk_level: "high",
         reason: "工具需要人工审批才能执行",
         arguments_preview: "{\"expression\":\"1+2\"}",
+      }).success,
+    ).toBe(true);
+    expect(
+      skillMatchedPayloadSchema.safeParse({
+        skill_key: "writer",
+        scope: "user",
+        name: "写作助手",
+        version: "1.0.0",
+        reason: "explicit",
+        status: "matched",
+        content_hash: "hash",
       }).success,
     ).toBe(true);
   });

@@ -33,6 +33,8 @@ export const knownEventTypes = [
   "tool.completed",
   "tool.failed",
   "approval.required",
+  "skill.matched",
+  "skill.failed",
 ] as const;
 
 /** 后续模块预留的子事件命名空间；当前客户端要认识主事件，也要安全忽略未知子类型。 */
@@ -134,4 +136,25 @@ export const approvalRequiredPayloadSchema = z.object({
   risk_level: z.enum(["low", "medium", "high"]),
   reason: z.string().min(1),
   arguments_preview: z.string(),
+});
+
+export const skillMatchedPayloadSchema = z.object({
+  skill_key: z.string().min(1),
+  scope: z.enum(["system", "org", "user"]),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  reason: z.enum(["explicit", "always_on", "keyword"]),
+  status: z.literal("matched"),
+  content_hash: z.string().min(1),
+});
+
+export const skillFailedPayloadSchema = z.object({
+  skill_key: z.string().min(1).optional(),
+  scope: z.enum(["system", "org", "user"]).optional(),
+  version: z.string().min(1).optional(),
+  status: z.literal("failed"),
+  error_code: z.string().min(1),
+  rule_id: z.string().optional(),
+  content_hash: z.string().optional(),
+  message: z.string().min(1),
 });

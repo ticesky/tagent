@@ -20,6 +20,17 @@ export interface ToolEventState {
   approvalId: string | null;
 }
 
+export interface SkillEventState {
+  skillKey: string;
+  scope: string;
+  name: string;
+  version: string;
+  status: "matched" | "failed";
+  reason: string | null;
+  errorCode: string | null;
+  message: string | null;
+}
+
 export interface StreamState {
   runId: string | null;
   status: string;
@@ -27,6 +38,7 @@ export interface StreamState {
   lastSeq: number;
   error: string | null;
   toolEvents: ToolEventState[];
+  skillEvents: SkillEventState[];
 }
 
 export const initialStream: StreamState = {
@@ -36,6 +48,7 @@ export const initialStream: StreamState = {
   lastSeq: 0,
   error: null,
   toolEvents: [],
+  skillEvents: [],
 };
 
 function text(value: unknown, fallback = ""): string {
@@ -56,6 +69,25 @@ function runErrorMessage(code: string): string {
       return "工具参数不合法";
     case "TOOL_NOT_FOUND":
       return "未找到可用工具";
+    case "MCP_CONFIG_INVALID":
+      return "MCP 配置不合法";
+    case "MCP_SERVER_NOT_FOUND":
+      return "未找到 MCP Server";
+    case "MCP_TIMEOUT":
+      return "MCP 工具调用超时";
+    case "MCP_CONNECTION_FAILED":
+      return "MCP 连接失败";
+    case "MCP_PROTOCOL_ERROR":
+      return "MCP 协议错误";
+    case "MCP_HTTP_ERROR":
+      return "MCP HTTP 调用失败";
+    case "MCP_TOOL_FAILED":
+    case "MCP_TOOL_INVALID":
+      return "MCP 工具调用失败";
+    case "SKILL_LOAD_FAILED":
+      return "Skill 加载失败";
+    case "SKILL_DLP_BLOCKED":
+      return "Skill 内容触发安全阻断";
     case "MODEL_TIMEOUT":
       return "模型调用超时";
     case "MODEL_CREDENTIAL_MISSING":
@@ -97,6 +129,36 @@ function toolFromPayload(
     errorCode: text(payload["error_code"]) || null,
     message: text(payload["message"], text(payload["reason"])) || null,
     approvalId: text(payload["approval_id"]) || null,
+  };
+}
+
+function upsertSkill(
+  current: SkillEventState[],
+  update: SkillEventState,
+): SkillEventState[] {
+  const index = current.findIndex(
+    (item) => item.scope === update.scope && item.skillKey === update.skillKey,
+  );
+  if (index < 0) return [...current, update];
+  const next = [...current];
+  next[index] = { ...next[index], ...update };
+  return next;
+}
+
+function skillFromPayload(
+  payload: Record<string, unknown>,
+  status: "matched" | "failed",
+): SkillEventState {
+  const skillKey = text(payload["skill_key"], "unknown");
+  return {
+    skillKey,
+    scope: text(payload["scope"], "system"),
+    name: text(payload["name"], skillKey),
+    version: text(payload["version"], ""),
+    status,
+    reason: text(payload["reason"]) || null,
+    errorCode: text(payload["error_code"]) || null,
+    message: text(payload["message"]) || null,
   };
 }
 
@@ -192,6 +254,22 @@ export function reduceRun(
         toolEvents: upsertTool(
           common.toolEvents,
           toolFromPayload(event.payload, "approval.required"),
+        ),
+      };
+    case "skill.matched":
+      return {
+        ...common,
+        skillEvents: upsertSkill(
+          common.skillEvents,
+          skillFromPayload(event.payload, "matched"),
+        ),
+      };
+    case "skill.failed":
+      return {
+        ...common,
+        skillEvents: upsertSkill(
+          common.skillEvents,
+          skillFromPayload(event.payload, "failed"),
         ),
       };
     default:

@@ -23,6 +23,22 @@ def test_显式计算提示会生成稳定工具调用() -> None:
     assert call.tool_call_id == other.tool_call_id
 
 
+def test_mcp指令会生成远程工具调用() -> None:
+    call = detect_tool_call(
+        "run-1",
+        '{{mcp:math.add {"a": 1, "b": 2}}}',
+        {"math": "low"},
+    )
+
+    assert call is not None
+    assert call.source == "mcp"
+    assert call.name == "mcp.math.add"
+    assert call.server_name == "math"
+    assert call.remote_name == "add"
+    assert call.arguments == {"a": 1, "b": 2}
+    assert call.risk_level == "low"
+
+
 def test_计算器只允许安全表达式() -> None:
     assert calculate_expression("(1+2)*3") == "9"
     with pytest.raises(ToolError) as error:

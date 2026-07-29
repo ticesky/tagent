@@ -15,6 +15,8 @@
 - [会话、消息与 Run](modules/conversation-and-run.md)
 - [Agent 运行时](modules/agent-runtime.md)
 - [工具执行](modules/tool-execution.md)
+- [MCP](modules/mcp.md)
+- [Skill 运行时](modules/skill-runtime.md)
 - [模型 Provider](modules/model-provider.md)
 - [SSE 事件](modules/sse-events.md)
 - [Web 聊天](modules/web-chat.md)

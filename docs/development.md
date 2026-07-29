@@ -56,6 +56,48 @@ ANTHROPIC_MODEL=Claude Sonnet 4.6
 {{tool:calculator expression="1+2*3"}}
 ```
 
+如果要验证 MCP，先在 `.env` 中配置低风险测试 Server。示例：
+
+```bash
+MCP_ENABLED=true
+MCP_SERVERS_JSON=[{"name":"math","transport":"stdio","command":"python","args":["-m","your_mcp_server"],"risk_level":"low","timeout_seconds":10}]
+```
+
+然后在聊天里发送：
+
+```text
+{{mcp:math.add {"a":1,"b":2}}}
+```
+
+如果要验证 Skill，本地可创建三类目录和 `SKILL.md`。三类都支持同一 `skill_key`，覆盖优先级为 `user > org > system`：
+
+```text
+skills/
+  system/
+    writer/
+      SKILL.md
+  org/
+    default/
+      writer/
+        SKILL.md
+  user/
+    当前用户ID/
+      writer/
+        SKILL.md
+```
+
+示例内容可先放到 `skills/system/writer/SKILL.md`：
+
+```text
+---
+name: 写作助手
+trigger_keywords: 写作,润色
+---
+回答时先给出结论，再解释原因。
+```
+
+如果要验证 `user` 私有 Skill，需要把目录名换成当前登录用户 ID。可先通过浏览器登录后访问 `/api/v1/auth/me`，或查 BFF 日志确认用户 ID。聊天里发送“帮我写作一段介绍”或 `{{skill:writer}} 帮我润色`，页面会显示 Skill 已匹配；若同名三类 Skill 都存在，应优先生效用户私有版本。
+
 启动全部服务：
 
 ```bash

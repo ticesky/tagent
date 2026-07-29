@@ -18,7 +18,9 @@ from .config import get_worker_settings
 from .database import session_factory
 from .dlp import inspect_egress
 from .graph import build_runtime_graph
+from .mcp import mcp_risk_levels
 from .providers import build_provider
+from .skills import build_skill_context, load_skills, select_matching_skills
 from .tools import (
     ToolError,
     build_tool_result_context,
@@ -82,14 +84,15 @@ async def maybe_run_tool_loop(
 ) -> list[dict[str, str]] | None:
     """执行首轮最小工具循环。
 
-    当前只支持安全 calculator：它既能把工具状态真实推到 SSE，也不会把本地开发
-    先拉入复杂的外部副作用；后续 Skill / MCP / 远程工具会复用这里的事件、审批、
-    DLP 与取消边界。
+    当前支持安全 calculator 与显式 MCP 指令。这里仍先走平台侧受控协议，而不是
+    直接把模型原生 tool calling 放开，是为了让事件、审批、DLP、取消和恢复边界
+    在更多外部副作用接入前保持可审计。
     """
 
     if not settings.tool_execution_enabled:
         return messages
-    tool_call = detect_tool_call(run_id, original_content)
+    risk_levels = mcp_risk_levels(settings.mcp_servers_json) if settings.mcp_enabled else {}
+    tool_call = detect_tool_call(run_id, original_content, risk_levels)
     if tool_call is None:
         return messages
     arguments_preview = preview_tool_arguments(tool_call.arguments)
@@ -177,7 +180,11 @@ async def maybe_run_tool_loop(
         return None
 
     try:
-        result = await run_tool(tool_call, timeout_seconds=settings.tool_timeout_seconds)
+        result = await run_tool(
+            tool_call,
+            timeout_seconds=settings.tool_timeout_seconds,
+            mcp_servers_json=settings.mcp_servers_json if settings.mcp_enabled else "[]",
+        )
     except ToolError as exc:
         failed_payload = {
             "tool_call_id": tool_call.tool_call_id,
@@ -244,6 +251,95 @@ async def maybe_run_tool_loop(
     return messages + [build_tool_result_context(original_content, tool_call, result)]
 
 
+async def maybe_apply_skill_context(
+    run_id: str,
+    original_content: str,
+    messages: list[dict[str, str]],
+    redis: Redis,
+    *,
+    org_id: str,
+    user_id: str,
+) -> list[dict[str, str]] | None:
+    if not settings.skill_enabled:
+        return messages
+    try:
+        async with session_factory() as session:
+            skills = await load_skills(
+                session,
+                root_dir=settings.skill_root_dir,
+                org_id=org_id,
+                user_id=user_id,
+                max_content_chars=settings.skill_max_content_chars,
+            )
+    except Exception as exc:  # noqa: BLE001
+        failed_payload = {
+            "status": "failed",
+            "error_code": "SKILL_LOAD_FAILED",
+            "message": "Skill 加载失败",
+        }
+        await publish_event_after_commit(
+            redis,
+            run_id,
+            "skill.failed",
+            failed_payload,
+            checkpoint_stage="skill_failed",
+            checkpoint_state=failed_payload,
+        )
+        raise RuntimeError("SKILL_LOAD_FAILED") from exc
+    matches = select_matching_skills(
+        skills, original_content, max_matches=settings.skill_max_matches
+    )
+    if not matches:
+        return messages
+    for match in matches:
+        violation = inspect_egress(match.skill.content)
+        if violation is not None:
+            # Skill 内容会被作为 system context 出站到模型；命中 DLP 时只能记录规则和
+            # 哈希，不能把 Skill 原文写入事件、Checkpoint 或异常消息。
+            failed_payload = {
+                "skill_key": match.skill.skill_key,
+                "scope": match.skill.scope,
+                "version": match.skill.version,
+                "status": "failed",
+                "error_code": "SKILL_DLP_BLOCKED",
+                "rule_id": violation.rule_id,
+                "content_hash": violation.content_hash,
+                "message": "Skill 内容触发出站 DLP",
+            }
+            await publish_event_after_commit(
+                redis,
+                run_id,
+                "skill.failed",
+                failed_payload,
+                checkpoint_stage="skill_dlp_blocked",
+                checkpoint_state=failed_payload,
+            )
+            raise RuntimeError(
+                f"SKILL_DLP_BLOCKED:{violation.rule_id}:{violation.content_hash}"
+            )
+    for match in matches:
+        payload = {
+            "skill_key": match.skill.skill_key,
+            "scope": match.skill.scope,
+            "name": match.skill.name,
+            "version": match.skill.version,
+            "reason": match.reason,
+            "status": "matched",
+            "content_hash": match.skill.content_sha256,
+        }
+        if not await publish_event_after_commit(
+            redis,
+            run_id,
+            "skill.matched",
+            payload,
+            checkpoint_stage="skill_matched",
+            checkpoint_state=payload,
+        ):
+            return None
+    context = build_skill_context(matches)
+    return ([context] if context else []) + messages
+
+
 async def execute_run(run_id: str) -> None:
     redis = Redis.from_url(settings.redis_url, decode_responses=True)
     last_generated = ""
@@ -266,8 +362,13 @@ async def execute_run(run_id: str) -> None:
             lease_now = datetime.now(UTC)
             input_message = await session.get(Message, run.input_message_id)
             output_message = await session.get(Message, run.output_message_id)
+            thread = await session.get(Thread, run.thread_id)
             if input_message is None or output_message is None:
                 raise RuntimeError("RUN_MESSAGE_MISSING")
+            if thread is None:
+                raise RuntimeError("RUN_THREAD_MISSING")
+            org_id = thread.org_id
+            user_id = run.user_id
             # 恢复时覆盖未完成草稿，明确牺牲Token级续写来避免两次生成内容拼接。
             if run.cancel_requested or run.status == "cancelling":
                 await session.rollback()
@@ -303,10 +404,20 @@ async def execute_run(run_id: str) -> None:
                 )
                 await session.commit()
             raise RuntimeError(f"DLP_BLOCKED:{state['dlp_rule']}:{state['dlp_hash']}")
-        tool_messages = await maybe_run_tool_loop(
+        skill_messages = await maybe_apply_skill_context(
             run_id,
             input_message.content,
             state["messages"],
+            redis,
+            org_id=org_id,
+            user_id=user_id,
+        )
+        if skill_messages is None:
+            return
+        tool_messages = await maybe_run_tool_loop(
+            run_id,
+            input_message.content,
+            skill_messages,
             redis,
         )
         if tool_messages is None:
@@ -473,6 +584,16 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
         "TOOL_FAILED",
         "TOOL_APPROVAL_REQUIRED",
         "TOOL_ARGUMENT_INVALID",
+        "MCP_CONFIG_INVALID",
+        "MCP_SERVER_NOT_FOUND",
+        "MCP_TOOL_INVALID",
+        "MCP_TOOL_FAILED",
+        "MCP_TIMEOUT",
+        "MCP_CONNECTION_FAILED",
+        "MCP_PROTOCOL_ERROR",
+        "MCP_HTTP_ERROR",
+        "SKILL_LOAD_FAILED",
+        "SKILL_DLP_BLOCKED",
         "MOCK_MODEL_FAILURE",
         "MODEL_CREDENTIAL_MISSING",
         "MODEL_PROVIDER_UNAVAILABLE",
@@ -485,7 +606,7 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
             raw_code = "RUN_FAILED"
     # DLP 审计只保存规则编号和提示词哈希，绝不记录命中的敏感原文。
     dlp_parts = str(exc).split(":", 2)
-    is_dlp = raw_code in {"DLP_BLOCKED", "TOOL_DLP_BLOCKED"}
+    is_dlp = raw_code in {"DLP_BLOCKED", "TOOL_DLP_BLOCKED", "SKILL_DLP_BLOCKED"}
     dlp_rule = dlp_parts[1] if is_dlp and len(dlp_parts) > 1 else None
     dlp_hash = dlp_parts[2] if is_dlp and len(dlp_parts) > 2 else None
     code = raw_code
@@ -506,6 +627,12 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
                 run.error_message = "未找到可用工具"
             elif raw_code == "TOOL_ARGUMENT_INVALID":
                 run.error_message = "工具参数不合法"
+            elif raw_code.startswith("MCP_"):
+                run.error_message = "MCP 工具调用失败"
+            elif raw_code == "SKILL_LOAD_FAILED":
+                run.error_message = "Skill 加载失败"
+            elif raw_code == "SKILL_DLP_BLOCKED" and dlp_rule:
+                run.error_message = f"Skill 内容被规则 {dlp_rule} 阻断"
             elif raw_code == "TOOL_DLP_BLOCKED" and dlp_rule:
                 run.error_message = (
                     f"工具出站内容被规则 {dlp_rule} 阻断"

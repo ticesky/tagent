@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "./api";
 import { reduceRun, initialStream } from "./runReducer";
-import type { ToolEventState } from "./runReducer";
+import type { SkillEventState, ToolEventState } from "./runReducer";
 import { consumeRunEvents } from "./sse";
 import type { User } from "./types";
 
@@ -197,6 +197,9 @@ export function App() {
         {stream.toolEvents.length > 0 && (
           <ToolTimeline events={stream.toolEvents} />
         )}
+        {stream.skillEvents.length > 0 && (
+          <SkillTimeline events={stream.skillEvents} />
+        )}
         {error && <div className="error">{error}</div>}
         {stream.runId && stream.status !== "idle" && (
           <div className={`run-status ${stream.status}`}>
@@ -252,6 +255,29 @@ function ToolTimeline({ events }: { events: ToolEventState[] }) {
             <small>参数预览：{item.argumentsPreview}</small>
           )}
           {item.resultPreview && <small>结果：{item.resultPreview}</small>}
+          {item.message && <small>{item.message}</small>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function SkillTimeline({ events }: { events: SkillEventState[] }) {
+  return (
+    <section className="skill-timeline" aria-label="Skill 状态">
+      {events.map((item) => (
+        <div
+          className={`skill-event ${item.status}`}
+          key={`${item.scope}:${item.skillKey}`}
+        >
+          <span>
+            Skill {item.name}：{item.status === "matched" ? "已匹配" : "加载失败"}
+          </span>
+          <small>
+            范围：{item.scope}
+            {item.version ? `，版本：${item.version}` : ""}
+            {item.reason ? `，原因：${item.reason}` : ""}
+          </small>
           {item.message && <small>{item.message}</small>}
         </div>
       ))}

@@ -1,9 +1,12 @@
 # TAgent
 
-TAgent 是可在本机 Docker Compose 运行的单 Agent 聊天纵向切片。本迭代提供本地账号登录、会话、Mock/Claude 兼容模型流式回复、停止生成和断线恢复；工具、Skill、MCP、长期记忆和 RAG 将在后续迭代实现。默认 Mock 模式无需外部模型密钥。
+TAgent 是可在本机 Docker Compose 运行的单 Agent 平台。本阶段提供本地账号登录、会话、Mock/Claude 兼容模型流式回复、停止生成、断线恢复、内置工具、通用 MCP 工具调用，以及 `system` / `org` / `user` 三类 Skill 运行时；长期记忆、上下文压缩和 RAG 将在后续迭代实现。默认 Mock 模式无需外部模型密钥。
 
 ```text
 用户登录 -> 新建会话 -> 发送消息 -> 创建 Run
+                                      |
+                                      v
+                         Skill 匹配 / 工具 / MCP
                                       |
                                       v
                              LangGraph 调用模型
@@ -29,12 +32,12 @@ ADMIN_PASSWORD='请替换为至少12位强密码' docker compose run --rm -e ADM
 make lint
 make typecheck
 make test
-make test-integration
 make compose-check
 make build
-make test-e2e
 make verify
 ```
+
+Playwright 端到端测试依赖浏览器环境，当前本机开发可按需单独执行 `make test-e2e`，不包含在默认 `make verify` 中。
 
 `docker compose down` 默认保留数据卷；项目不会自动运行任何破坏性 Docker 清理。架构、模块设计、开发和运维说明见 [文档索引](docs/README.md)。
 
