@@ -3,8 +3,8 @@
 ## 分层策略
 
 ```text
-                    [Playwright 端到端]
-                 登录/发送/刷新/停止/退出
+                    [组件/集成测试]
+            登录/发送/刷新/停止/退出的核心行为
                             |
               [真实 MySQL + Redis 集成测试]
                 事务/Outbox/投递/租约/SSE
@@ -15,7 +15,7 @@
   认证/Reducer/契约                 领域/Provider/Runtime
 ```
 
-单元测试提供快速确定性反馈；只有真实 MySQL 能验证行锁、唯一约束、`SKIP LOCKED` 和事务隔离，只有真实 Redis 能验证 Stream 与 Celery 投递。端到端使用默认 Mock Provider，避免网络、费用和外部密钥影响 CI。
+单元测试提供快速确定性反馈；只有真实 MySQL 能验证行锁、唯一约束、`SKIP LOCKED` 和事务隔离，只有真实 Redis 能验证 Stream 与 Celery 投递。当前阶段 0 不要求 Playwright，先用组件测试、单元测试和真实 MySQL/Redis 集成测试把主链路收口，等环境稳定后再补浏览器级纵向验证。端到端使用默认 Mock Provider，避免网络、费用和外部密钥影响 CI。
 
 ## 自动化范围
 
@@ -67,6 +67,8 @@
 
 ## 命令
 
+非集成测试默认使用 SQLite 和 Mock 依赖，不要求 Docker。集成测试默认读取 `.env` 中的 `MYSQL_USER`、`MYSQL_PASSWORD`，连接 `127.0.0.1:3306/agent` 与 `127.0.0.1:6379/1`；如需临时覆盖，可设置 `TAGENT_TEST_DATABASE_URL`、`TAGENT_TEST_REDIS_URL` 和 `TAGENT_TEST_CELERY_BROKER_URL`。
+
 ```bash
 make lint
 make typecheck
@@ -78,7 +80,7 @@ make test-e2e
 make verify
 ```
 
-CI 建议先并行执行静态检查与单元测试，再启动基础设施跑集成测试，最后构建镜像并跑 Playwright。失败时保留已脱敏日志、截图和 Trace，不保留真实用户数据。
+阶段 0 验收不执行 `make test-e2e`。CI 建议先并行执行静态检查与单元测试，再启动基础设施跑集成测试，最后构建镜像；Playwright 留到独立环境和后续阶段执行。失败时保留已脱敏日志和 Trace，不保留真实用户数据。
 
 ## 契约一致性
 
@@ -101,7 +103,7 @@ FastAPI OpenAPI 是 Python 领域 API 的来源；当前 TypeScript 契约以人
 - 停止后保留部分回复且没有完成事件。
 - SSE 断线/刷新恢复，过期游标以 Snapshot 覆盖。
 - Worker 中断重投后不拼接旧草稿。
-- 全部质量命令、镜像构建和 Playwright 通过。
+- 阶段 0 的质量命令、镜像构建和集成测试通过；Playwright 在后续阶段补齐。
 - 中文文档与代码改动同步，无真实密钥，资源目标低于 15GB。
 
 ## 手工冒烟清单

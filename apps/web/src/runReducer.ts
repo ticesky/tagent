@@ -1,4 +1,5 @@
 import type { RunEvent } from "./types";
+export type StreamAction = RunEvent | { type: "reset" };
 export interface StreamState {
   runId: string | null;
   status: string;
@@ -16,7 +17,11 @@ export const initialStream: StreamState = {
 function text(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
-export function reduceRun(state: StreamState, event: RunEvent): StreamState {
+export function reduceRun(
+  state: StreamState,
+  event: StreamAction,
+): StreamState {
+  if (!("run_id" in event)) return initialStream;
   if (state.runId !== null && event.run_id !== state.runId) {
     state = initialStream;
   }

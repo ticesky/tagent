@@ -228,6 +228,8 @@ make verify
 
 `make verify` 覆盖 TypeScript/Python Lint、类型检查、单元测试、契约一致性、Compose 配置和镜像构建。集成与 Playwright 依赖已启动的真实 MySQL、Redis 和完整服务，单独执行以便快速本地循环。
 
+阶段 0 收口时不运行 `make test-e2e`，先使用组件测试和真实 MySQL/Redis 集成测试验证刷新恢复、取消、SSE 和任务投递。Playwright 等浏览器环境稳定后再作为后续纵向验收补齐。
+
 ## 修改规则
 
 1. 先确定所属边界，避免 BFF 重复领域逻辑或 Worker 直接信任浏览器数据。

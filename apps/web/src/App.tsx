@@ -7,10 +7,22 @@ import type { User } from "./types";
 
 let initialAuthCheck: Promise<User | null> | null = null;
 
+export function resetBootstrapAuthState(): void {
+  initialAuthCheck = null;
+}
+
 function bootstrapAuth(): Promise<User | null> {
   // 开发模式下 React StrictMode 会重复执行初始化 effect；
   // 用模块级 Promise 合并请求，避免未登录页面出现两组 /me 探测。
-  initialAuthCheck ??= api.me().catch(() => null);
+  initialAuthCheck ??= api
+    .me()
+    .then(async (currentUser) => {
+      // 刷新页面后 CSRF 只存在浏览器内存中；已登录用户必须重新轮换一次
+      // 会话绑定 Token，否则后续新建会话、发送、停止和退出都会被 BFF 拦截。
+      await api.bootstrapCsrf();
+      return currentUser;
+    })
+    .catch(() => null);
   return initialAuthCheck;
 }
 
@@ -23,6 +35,15 @@ export function App() {
   const [error, setError] = useState("");
   const abort = useRef<AbortController | null>(null);
   const followingRun = useRef<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const streamRef = useRef(initialStream);
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+  useEffect(() => {
+    streamRef.current = stream;
+  }, [stream]);
+  useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     void bootstrapAuth()
       .then((currentUser) => {
@@ -41,6 +62,19 @@ export function App() {
     enabled: Boolean(user && selected),
   });
   useEffect(() => {
+    if (!user || !threads.data) return;
+    if (threads.data.length === 0) {
+      if (selected !== null) setSelected(null);
+      return;
+    }
+    if (selected && threads.data.some((thread) => thread.id === selected))
+      return;
+    const preferredThread =
+      threads.data.find((thread) => thread.active_run_id)?.id ??
+      threads.data[0].id;
+    setSelected(preferredThread);
+  }, [threads.data, selected, user]);
+  useEffect(() => {
     const active = threads.data?.find(
       (thread) => thread.id === selected,
     )?.active_run_id;
@@ -52,27 +86,39 @@ export function App() {
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    const currentStream = streamRef.current;
     try {
       await consumeRunEvents(
         runId,
         dispatch,
         controller.signal,
-        stream.runId === runId ? stream.lastSeq : 0,
+        currentStream.runId === runId ? currentStream.lastSeq : 0,
       );
     } catch (e) {
       if ((e as Error).message === "AUTH_EXPIRED") {
-        api.clearAuthState();
-        client.clear();
-        setSelected(null);
-        setUser(null);
+        clearSessionState();
       } else setError("实时连接失败，请稍后重试");
     } finally {
       if (followingRun.current === runId) followingRun.current = null;
+      const currentSelected = selectedRef.current;
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["messages", selected] }),
+        currentSelected
+          ? client.invalidateQueries({
+              queryKey: ["messages", currentSelected],
+            })
+          : Promise.resolve(),
         client.invalidateQueries({ queryKey: ["threads"] }),
       ]);
     }
+  }
+  function clearSessionState() {
+    api.clearAuthState();
+    resetBootstrapAuthState();
+    client.clear();
+    dispatch({ type: "reset" });
+    setError("");
+    setSelected(null);
+    setUser(null);
   }
   if (!authReady) return <main className="center">正在加载…</main>;
   if (!user) return <Login onSuccess={setUser} />;
@@ -81,10 +127,7 @@ export function App() {
     try {
       await api.logout();
     } finally {
-      api.clearAuthState();
-      client.clear();
-      setSelected(null);
-      setUser(null);
+      clearSessionState();
     }
   }
   async function newThread() {
