@@ -14,7 +14,7 @@
     +--[MessageList]
     |     +--[UserMessage]
     |     +--[AssistantMessage]
-    |     +--[FutureEventCard 扩展点]
+    +--[ToolTimeline]
     +--[Composer]
     +--[RunStatus]
 ```
@@ -36,7 +36,7 @@ snapshot_received(envelope)
 reset()
 ```
 
-未知事件由 Reducer 安全忽略；开发构建可记录其 `type`、`run_id`、`seq`，不得抛出渲染错误，也不显示空卡片。
+未知事件由 Reducer 安全忽略；开发构建可记录其 `type`、`run_id`、`seq`，不得抛出渲染错误，也不显示空卡片。工具状态事件会单独合并到 `ToolTimeline`，而不是塞进消息列表里冒充聊天气泡。
 
 ## 4. 数据模型和状态机
 
@@ -150,4 +150,4 @@ reset()
 
 ## 10. 当前限制和后续扩展点
 
-首轮为桌面优先的单 Agent 文本聊天，不提供附件、语音、多窗口同步、离线缓存和工具交互。`FutureEventCard` 只保留类型扩展位置；没有相关事件时不渲染入口或占位，后续可映射 `tool.*` 与 `approval.*`。
+首轮为桌面优先的单 Agent 文本聊天，不提供附件、语音、多窗口同步、离线缓存和人工审批操作入口。工具状态只做只读展示；没有相关事件时不渲染入口或占位，后续可继续映射更复杂的 `tool.*` 与 `approval.*` 事件。

@@ -384,13 +384,21 @@ async def stream_events(
             merged = {event.seq: serialize_event(event) for event in stored_events}
             merged.update({int(item["seq"]): item for item in realtime_events})
             events = [merged[key] for key in sorted(merged)]
+            expected_seq = after_seq + 1
+            has_gap = False
+            for event in events:
+                if int(event["seq"]) != expected_seq:
+                    has_gap = True
+                    break
+                expected_seq += 1
             if (
                 current_run
                 and current_run.last_seq > after_seq
-                and (not events or int(events[0]["seq"]) > after_seq + 1)
+                and (not events or has_gap)
             ):
-                # Redis Stream 丢失会在 seq 上形成缺口。此时不能静默等待，否则刷新后的
-                # 活动回复会卡在旧草稿；MySQL 完整草稿作为权威快照覆盖客户端。
+                # Redis Stream 丢失会在 seq 上形成缺口，缺口也可能夹在工具事件和
+                # message.delta 之间。此时不能静默等待或跳过缺失 Delta，否则刷新后
+                # 的活动回复会卡在旧草稿；MySQL 完整草稿作为权威快照覆盖客户端。
                 async with session_factory() as snapshot_session:
                     message = await snapshot_session.get(Message, current_run.output_message_id)
                 for envelope in snapshot_events(current_run, message):

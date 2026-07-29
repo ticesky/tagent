@@ -44,6 +44,18 @@ ANTHROPIC_API_KEY=你的真实key
 ANTHROPIC_MODEL=Claude Sonnet 4.6
 ```
 
+如果要验证阶段 1 的工具循环，可以在聊天里发类似下面的消息：
+
+```text
+请计算 1+2*3
+```
+
+或显式走内置工具指令：
+
+```text
+{{tool:calculator expression="1+2*3"}}
+```
+
 启动全部服务：
 
 ```bash

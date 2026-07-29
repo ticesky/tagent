@@ -37,7 +37,11 @@ class MockProvider(ModelProvider):
         self, messages: list[Message], config: dict[str, Any] | None = None
     ) -> AsyncIterator[str]:
         content = messages[-1]["content"] if messages else ""
-        response = f"这是 Mock Agent 的回复：{content}"
+        tool_result = ""
+        if "工具结果：" in content:
+            extracted = content.rsplit("工具结果：", 1)[-1].strip()
+            tool_result = extracted.splitlines()[0].strip() if extracted else ""
+        response = f"这是 Mock Agent 的回复：{tool_result or content}"
         chunks = [response[index : index + 3] for index in range(0, len(response), 3)]
         for index, chunk in enumerate(chunks, start=1):
             if self.settings.mock_model_interrupt_after_chunks == index:
@@ -120,6 +124,10 @@ class AnthropicProvider(ModelProvider):
     def __init__(self, settings: WorkerSettings) -> None:
         self.settings = settings
         self._model = _build_chat_anthropic(settings)
+
+    def capabilities(self) -> dict[str, bool]:
+        # LangChain 适配器支持 bind_tools，但本轮平台仍使用自有工具循环驱动执行。
+        return {"streaming": True, "tools": True}
 
     async def stream(
         self, messages: list[Message], config: dict[str, Any] | None = None

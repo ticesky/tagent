@@ -38,6 +38,7 @@
 
 - Mock Delta、延迟、指定块失败、超时和取消契约。
 - DLP 四类阻断，命中时外部调用次数为零且日志无原文。
+- 工具解析、calculator 计算、审批阻断、工具超时和工具 DLP。
 - 租约竞争、续租、Checkpoint 和草稿阈值。
 - Worker 中断后覆盖旧草稿，不拼接两次输出。
 
@@ -63,7 +64,7 @@
               +--最终内容没有旧新拼接
 ```
 
-类似地，停止 Redis 验证 MySQL 草稿继续作为恢复来源；配置模型超时验证 `run.failed`；让 Dispatcher 在发布确认后、标记前退出验证重复投递被 Worker 吸收。故障测试不得依赖破坏性 Docker 清理。
+类似地，停止 Redis 验证 MySQL 草稿继续作为恢复来源；发送 `tool.requested` 后故意触发审批阻断、参数非法或工具超时，验证 `tool.failed` 与 `run.failed` 的顺序；配置模型超时验证 `run.failed`；让 Dispatcher 在发布确认后、标记前退出验证重复投递被 Worker 吸收。故障测试不得依赖破坏性 Docker 清理。
 
 ## 命令
 
@@ -101,6 +102,7 @@ FastAPI OpenAPI 是 Python 领域 API 的来源；当前 TypeScript 契约以人
 - 相同幂等键不重复；同会话并发 Run 一个成功、一个 `RUN_ACTIVE`。
 - 跨用户 Thread、Run、消息和 SSE 均不可访问。
 - 停止后保留部分回复且没有完成事件。
+- 工具事件按顺序可见，审批阻断和工具失败都能映射到中文错误。
 - SSE 断线/刷新恢复，过期游标以 Snapshot 覆盖。
 - Worker 中断重投后不拼接旧草稿。
 - 阶段 0 的质量命令、镜像构建和集成测试通过；Playwright 在后续阶段补齐。

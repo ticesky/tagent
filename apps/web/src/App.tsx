@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "./api";
 import { reduceRun, initialStream } from "./runReducer";
+import type { ToolEventState } from "./runReducer";
 import { consumeRunEvents } from "./sse";
 import type { User } from "./types";
 
@@ -193,6 +194,9 @@ export function App() {
               </article>
             )}
         </section>
+        {stream.toolEvents.length > 0 && (
+          <ToolTimeline events={stream.toolEvents} />
+        )}
         {error && <div className="error">{error}</div>}
         {stream.runId && stream.status !== "idle" && (
           <div className={`run-status ${stream.status}`}>
@@ -214,6 +218,44 @@ export function App() {
         />
       </main>
     </div>
+  );
+}
+
+function ToolTimeline({ events }: { events: ToolEventState[] }) {
+  const label = (status: ToolEventState["status"]) => {
+    switch (status) {
+      case "requested":
+        return "已请求";
+      case "started":
+        return "执行中";
+      case "completed":
+        return "已完成";
+      case "approval.required":
+        return "等待审批";
+      case "failed":
+        return "执行失败";
+      default:
+        return status;
+    }
+  };
+  return (
+    <section className="tool-timeline" aria-label="工具状态">
+      {events.map((item) => (
+        <div
+          className={`tool-event ${item.status.replace(".", "-")}`}
+          key={item.toolCallId}
+        >
+          <span>
+            工具 {item.name}：{label(item.status)}
+          </span>
+          {item.argumentsPreview && (
+            <small>参数预览：{item.argumentsPreview}</small>
+          )}
+          {item.resultPreview && <small>结果：{item.resultPreview}</small>}
+          {item.message && <small>{item.message}</small>}
+        </div>
+      ))}
+    </section>
   );
 }
 function Login({ onSuccess }: { onSuccess: (user: User) => void }) {

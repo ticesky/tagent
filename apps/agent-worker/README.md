@@ -1,9 +1,9 @@
 # Agent Worker
 
-本应用包含 MySQL Outbox Dispatcher、Celery Worker、LangGraph 运行边界、租约与恢复逻辑，
-以及 Mock/LangChain Anthropic 模型 Provider。它不暴露浏览器接口。详细设计见
-[任务投递](../../docs/modules/task-dispatch.md)、[Agent 运行时](../../docs/modules/agent-runtime.md)
-与 [模型 Provider](../../docs/modules/model-provider.md)。
+本应用包含 MySQL Outbox Dispatcher、Celery Worker、LangGraph 运行边界、租约与恢复逻辑、
+最小工具循环，以及 Mock/LangChain Anthropic 模型 Provider。它不暴露浏览器接口。详细设计见
+[任务投递](../../docs/modules/task-dispatch.md)、[Agent 运行时](../../docs/modules/agent-runtime.md)、
+[工具执行](../../docs/modules/tool-execution.md) 与 [模型 Provider](../../docs/modules/model-provider.md)。
 
 本地启动：
 

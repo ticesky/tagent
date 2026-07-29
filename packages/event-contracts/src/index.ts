@@ -28,9 +28,14 @@ export const knownEventTypes = [
   "message.delta",
   "message.snapshot",
   "message.completed",
+  "tool.requested",
+  "tool.started",
+  "tool.completed",
+  "tool.failed",
+  "approval.required",
 ] as const;
 
-/** 后续模块预留的命名空间；当前客户端只做调试记录并安全忽略。 */
+/** 后续模块预留的子事件命名空间；当前客户端要认识主事件，也要安全忽略未知子类型。 */
 export const reservedEventPrefixes = [
   "plan.",
   "step.",
@@ -86,4 +91,47 @@ export const messageSnapshotPayloadSchema = z.object({
 export const messageCompletedPayloadSchema = z.object({
   message_id: z.string().min(1),
   content: z.string(),
+});
+
+export const toolRequestedPayloadSchema = z.object({
+  tool_call_id: z.string().min(1),
+  name: z.string().min(1),
+  status: z.literal("requested"),
+  risk_level: z.enum(["low", "medium", "high"]),
+  arguments_preview: z.string(),
+});
+
+export const toolStartedPayloadSchema = z.object({
+  tool_call_id: z.string().min(1),
+  name: z.string().min(1),
+  status: z.literal("started"),
+  risk_level: z.enum(["low", "medium", "high"]),
+  arguments_preview: z.string(),
+});
+
+export const toolCompletedPayloadSchema = z.object({
+  tool_call_id: z.string().min(1),
+  name: z.string().min(1),
+  status: z.literal("completed"),
+  risk_level: z.enum(["low", "medium", "high"]),
+  result_preview: z.string(),
+});
+
+export const toolFailedPayloadSchema = z.object({
+  tool_call_id: z.string().min(1),
+  name: z.string().min(1),
+  status: z.literal("failed"),
+  risk_level: z.enum(["low", "medium", "high"]),
+  error_code: z.string().min(1),
+  message: z.string().min(1),
+});
+
+export const approvalRequiredPayloadSchema = z.object({
+  approval_id: z.string().min(1),
+  tool_call_id: z.string().min(1),
+  name: z.string().min(1),
+  status: z.literal("approval.required"),
+  risk_level: z.enum(["low", "medium", "high"]),
+  reason: z.string().min(1),
+  arguments_preview: z.string(),
 });

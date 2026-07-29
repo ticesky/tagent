@@ -14,6 +14,7 @@
 - [本地认证](modules/authentication.md)
 - [会话、消息与 Run](modules/conversation-and-run.md)
 - [Agent 运行时](modules/agent-runtime.md)
+- [工具执行](modules/tool-execution.md)
 - [模型 Provider](modules/model-provider.md)
 - [SSE 事件](modules/sse-events.md)
 - [Web 聊天](modules/web-chat.md)

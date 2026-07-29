@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { eventEnvelopeSchema, isKnownEventType } from "../src/index.js";
+import {
+  approvalRequiredPayloadSchema,
+  eventEnvelopeSchema,
+  isKnownEventType,
+  toolCompletedPayloadSchema,
+  toolRequestedPayloadSchema,
+} from "../src/index.js";
 
 describe("SSE 事件契约", () => {
   it("接受稳定的 1.0 事件信封", () => {
@@ -17,7 +23,40 @@ describe("SSE 事件契约", () => {
     expect(result.success).toBe(true);
   });
 
-  it("将未来工具事件识别为未知事件而不是解析失败", () => {
-    expect(isKnownEventType("tool.started")).toBe(false);
+  it("接受工具和审批事件作为已知事件", () => {
+    expect(isKnownEventType("tool.started")).toBe(true);
+    expect(isKnownEventType("approval.required")).toBe(true);
+  });
+
+  it("接受工具事件的稳定载荷结构", () => {
+    expect(
+      toolRequestedPayloadSchema.safeParse({
+        tool_call_id: "tool-1",
+        name: "calculator",
+        status: "requested",
+        risk_level: "low",
+        arguments_preview: "{\"expression\":\"1+2\"}",
+      }).success,
+    ).toBe(true);
+    expect(
+      toolCompletedPayloadSchema.safeParse({
+        tool_call_id: "tool-1",
+        name: "calculator",
+        status: "completed",
+        risk_level: "low",
+        result_preview: "3",
+      }).success,
+    ).toBe(true);
+    expect(
+      approvalRequiredPayloadSchema.safeParse({
+        approval_id: "approval-tool-1",
+        tool_call_id: "tool-1",
+        name: "calculator",
+        status: "approval.required",
+        risk_level: "high",
+        reason: "工具需要人工审批才能执行",
+        arguments_preview: "{\"expression\":\"1+2\"}",
+      }).success,
+    ).toBe(true);
   });
 });

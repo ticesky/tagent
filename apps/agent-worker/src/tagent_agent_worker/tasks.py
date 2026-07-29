@@ -16,8 +16,16 @@ from tagent_agent_api.models import Message, Run, RuntimeCheckpoint, Thread, now
 
 from .config import get_worker_settings
 from .database import session_factory
+from .dlp import inspect_egress
 from .graph import build_runtime_graph
 from .providers import build_provider
+from .tools import (
+    ToolError,
+    build_tool_result_context,
+    detect_tool_call,
+    preview_tool_arguments,
+    run_tool,
+)
 
 settings = get_worker_settings()
 celery_app = Celery("tagent", broker=settings.celery_broker_url)
@@ -42,6 +50,198 @@ async def save_checkpoint(session: Any, run_id: str, stage: str, state: dict[str
             checksum=hashlib.sha256(encoded).hexdigest(),
         )
     )
+
+
+async def publish_event_after_commit(
+    redis: Redis,
+    run_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+    *,
+    checkpoint_stage: str | None = None,
+    checkpoint_state: dict[str, Any] | None = None,
+) -> bool:
+    async with session_factory() as session:
+        run = await session.get(Run, run_id, with_for_update=True)
+        if run is None or run.status not in {"running", "cancelling"}:
+            return False
+        if checkpoint_stage and checkpoint_state is not None:
+            await save_checkpoint(session, run_id, checkpoint_stage, checkpoint_state)
+        event = await append_event(session, run, event_type, payload)
+        run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=settings.run_lease_seconds)
+        await session.commit()
+    await publish_realtime_event(redis, event)
+    return True
+
+
+async def maybe_run_tool_loop(
+    run_id: str,
+    original_content: str,
+    messages: list[dict[str, str]],
+    redis: Redis,
+) -> list[dict[str, str]] | None:
+    """执行首轮最小工具循环。
+
+    当前只支持安全 calculator：它既能把工具状态真实推到 SSE，也不会把本地开发
+    先拉入复杂的外部副作用；后续 Skill / MCP / 远程工具会复用这里的事件、审批、
+    DLP 与取消边界。
+    """
+
+    if not settings.tool_execution_enabled:
+        return messages
+    tool_call = detect_tool_call(run_id, original_content)
+    if tool_call is None:
+        return messages
+    arguments_preview = preview_tool_arguments(tool_call.arguments)
+    request_payload = {
+        "tool_call_id": tool_call.tool_call_id,
+        "name": tool_call.name,
+        "status": "requested",
+        "risk_level": tool_call.risk_level,
+        "arguments_preview": arguments_preview,
+    }
+    recorded = await publish_event_after_commit(
+        redis,
+        run_id,
+        "tool.requested",
+        request_payload,
+        checkpoint_stage="before_tool",
+        checkpoint_state={
+            "tool_call_id": tool_call.tool_call_id,
+            "name": tool_call.name,
+            "risk_level": tool_call.risk_level,
+            "arguments_preview": arguments_preview,
+        },
+    )
+    if not recorded:
+        return None
+
+    # 首轮没有人工审批接口；遇到非低风险工具，或者本地显式要求审批时，直接
+    # 以审批阻断结束 Run，避免把未审核的副作用伪装成已执行成功。
+    if tool_call.risk_level != "low" or settings.tool_require_approval:
+        approval_payload = {
+            "approval_id": f"approval_{tool_call.tool_call_id}",
+            "tool_call_id": tool_call.tool_call_id,
+            "name": tool_call.name,
+            "status": "approval.required",
+            "risk_level": tool_call.risk_level,
+            "reason": "工具需要人工审批才能执行",
+            "arguments_preview": arguments_preview,
+        }
+        if not await publish_event_after_commit(
+            redis,
+            run_id,
+            "approval.required",
+            approval_payload,
+            checkpoint_stage="tool_blocked",
+            checkpoint_state=approval_payload,
+        ):
+            return None
+        failed_payload = {
+            "tool_call_id": tool_call.tool_call_id,
+            "name": tool_call.name,
+            "status": "failed",
+            "risk_level": tool_call.risk_level,
+            "error_code": "TOOL_APPROVAL_REQUIRED",
+            "message": "工具需要人工审批",
+        }
+        await publish_event_after_commit(
+            redis,
+            run_id,
+            "tool.failed",
+            failed_payload,
+            checkpoint_stage="tool_blocked",
+            checkpoint_state=failed_payload,
+        )
+        raise RuntimeError("TOOL_APPROVAL_REQUIRED")
+
+    if await cancel_requested(run_id, redis):
+        await finalize_cancelled(run_id, "", redis)
+        return None
+
+    started_payload = {
+        "tool_call_id": tool_call.tool_call_id,
+        "name": tool_call.name,
+        "status": "started",
+        "risk_level": tool_call.risk_level,
+        "arguments_preview": arguments_preview,
+    }
+    if not await publish_event_after_commit(
+        redis,
+        run_id,
+        "tool.started",
+        started_payload,
+        checkpoint_stage="tool_started",
+        checkpoint_state=started_payload,
+    ):
+        return None
+
+    try:
+        result = await run_tool(tool_call, timeout_seconds=settings.tool_timeout_seconds)
+    except ToolError as exc:
+        failed_payload = {
+            "tool_call_id": tool_call.tool_call_id,
+            "name": tool_call.name,
+            "status": "failed",
+            "risk_level": tool_call.risk_level,
+            "error_code": exc.error_code,
+            "message": exc.safe_message,
+        }
+        await publish_event_after_commit(
+            redis,
+            run_id,
+            "tool.failed",
+            failed_payload,
+            checkpoint_stage="tool_failed",
+            checkpoint_state=failed_payload,
+        )
+        raise RuntimeError(str(exc)) from exc
+
+    if await cancel_requested(run_id, redis):
+        await finalize_cancelled(run_id, "", redis)
+        return None
+
+    violation = inspect_egress(result.content)
+    if violation is not None:
+        failed_payload = {
+            "tool_call_id": tool_call.tool_call_id,
+            "name": tool_call.name,
+            "status": "failed",
+            "risk_level": tool_call.risk_level,
+            "error_code": "TOOL_DLP_BLOCKED",
+            "rule_id": violation.rule_id,
+            "content_hash": violation.content_hash,
+            "message": "工具结果触发出站 DLP",
+        }
+        await publish_event_after_commit(
+            redis,
+            run_id,
+            "tool.failed",
+            failed_payload,
+            checkpoint_stage="tool_dlp_blocked",
+            checkpoint_state=failed_payload,
+        )
+        raise RuntimeError(
+            f"TOOL_DLP_BLOCKED:{violation.rule_id}:{violation.content_hash}"
+        )
+
+    completed_payload = {
+        "tool_call_id": tool_call.tool_call_id,
+        "name": tool_call.name,
+        "status": "completed",
+        "risk_level": tool_call.risk_level,
+        "result_preview": result.content,
+    }
+    if not await publish_event_after_commit(
+        redis,
+        run_id,
+        "tool.completed",
+        completed_payload,
+        checkpoint_stage="after_tool",
+        checkpoint_state=completed_payload,
+    ):
+        return None
+    return messages + [build_tool_result_context(original_content, tool_call, result)]
 
 
 async def execute_run(run_id: str) -> None:
@@ -103,13 +303,21 @@ async def execute_run(run_id: str) -> None:
                 )
                 await session.commit()
             raise RuntimeError(f"DLP_BLOCKED:{state['dlp_rule']}:{state['dlp_hash']}")
+        tool_messages = await maybe_run_tool_loop(
+            run_id,
+            input_message.content,
+            state["messages"],
+            redis,
+        )
+        if tool_messages is None:
+            return
         provider = build_provider(settings)
         content = ""
         buffer = ""
         last_flush = asyncio.get_running_loop().time()
         last_draft_flush = last_flush
         bytes_since_draft = 0
-        async for delta in provider.stream(state["messages"]):
+        async for delta in provider.stream(tool_messages):
             if await cancel_requested(run_id, redis):
                 await finalize_cancelled(run_id, content + buffer, redis)
                 return
@@ -259,6 +467,12 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
     raw_code = str(exc).split(":", 1)[0][:100]
     if raw_code not in {
         "DLP_BLOCKED",
+        "TOOL_DLP_BLOCKED",
+        "TOOL_NOT_FOUND",
+        "TOOL_TIMEOUT",
+        "TOOL_FAILED",
+        "TOOL_APPROVAL_REQUIRED",
+        "TOOL_ARGUMENT_INVALID",
         "MOCK_MODEL_FAILURE",
         "MODEL_CREDENTIAL_MISSING",
         "MODEL_PROVIDER_UNAVAILABLE",
@@ -271,8 +485,9 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
             raw_code = "RUN_FAILED"
     # DLP 审计只保存规则编号和提示词哈希，绝不记录命中的敏感原文。
     dlp_parts = str(exc).split(":", 2)
-    dlp_rule = dlp_parts[1] if raw_code == "DLP_BLOCKED" and len(dlp_parts) > 1 else None
-    dlp_hash = dlp_parts[2] if raw_code == "DLP_BLOCKED" and len(dlp_parts) > 2 else None
+    is_dlp = raw_code in {"DLP_BLOCKED", "TOOL_DLP_BLOCKED"}
+    dlp_rule = dlp_parts[1] if is_dlp and len(dlp_parts) > 1 else None
+    dlp_hash = dlp_parts[2] if is_dlp and len(dlp_parts) > 2 else None
     code = raw_code
     async with session_factory() as session:
         run = await session.get(Run, run_id, with_for_update=True)
@@ -283,7 +498,22 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
         if message and thread:
             message.status = "failed"
             run.status, run.error_code = "failed", code
-            run.error_message = f"出站内容被规则 {dlp_rule} 阻断" if dlp_rule else "Agent运行失败"
+            if raw_code == "TOOL_APPROVAL_REQUIRED":
+                run.error_message = "工具需要人工审批"
+            elif raw_code == "TOOL_TIMEOUT":
+                run.error_message = "工具执行超时"
+            elif raw_code == "TOOL_NOT_FOUND":
+                run.error_message = "未找到可用工具"
+            elif raw_code == "TOOL_ARGUMENT_INVALID":
+                run.error_message = "工具参数不合法"
+            elif raw_code == "TOOL_DLP_BLOCKED" and dlp_rule:
+                run.error_message = (
+                    f"工具出站内容被规则 {dlp_rule} 阻断"
+                )
+            elif dlp_rule:
+                run.error_message = f"出站内容被规则 {dlp_rule} 阻断"
+            else:
+                run.error_message = "Agent运行失败"
             run.finished_at, run.lease_expires_at = now_utc(), None
             thread.active_run_id, thread.updated_at = None, now_utc()
             await append_event(

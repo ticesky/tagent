@@ -24,11 +24,11 @@ data: {完整 JSON 信封}
 
 ```
 
-统一信封字段为 `id`、`seq`、`schema_version=1.0`、`type`、`run_id`、`thread_id`、`occurred_at`、`payload`。首轮实际发送 `run.queued`、`run.started`、`run.cancelling`、`run.cancelled`、`run.failed`、`run.completed`、`run.snapshot`、`message.delta`、`message.snapshot`、`message.completed`。协议允许未知的 `plan.*`、`step.*`、`skill.*`、`tool.*`、`approval.*`。
+统一信封字段为 `id`、`seq`、`schema_version=1.0`、`type`、`run_id`、`thread_id`、`occurred_at`、`payload`。首轮实际发送 `run.queued`、`run.started`、`run.cancelling`、`run.cancelled`、`run.failed`、`run.completed`、`run.snapshot`、`message.delta`、`message.snapshot`、`message.completed`、`tool.requested`、`tool.started`、`tool.completed`、`tool.failed`、`approval.required`。协议仍保留 `plan.*`、`step.*`、`skill.*`、`tool.*`、`approval.*` 的扩展空间，供后续更细粒度事件复用。
 
 ## 4. 数据模型和状态机
 
-每个 Run 的 `seq` 严格单调递增，事件 ID 全局唯一。生命周期事件持久化到 MySQL；Delta 合并后写 Redis Stream，同时完整草稿周期性覆盖到 MySQL。
+每个 Run 的 `seq` 严格单调递增，事件 ID 全局唯一。生命周期事件和工具状态事件持久化到 MySQL；Delta 合并后写 Redis Stream，同时完整草稿周期性覆盖到 MySQL。
 
 ```text
 [disconnected] --连接--> [connecting] --收到事件--> [open]
@@ -60,6 +60,7 @@ Snapshot 是权威覆盖，不是增量。收到 `message.snapshot` 或 `run.sna
                            |
                            +--run_id + seq 去重
                            +--未知 type 记录调试并忽略
+                           +--tool.* / approval.required 进入工具状态区
 ```
 
 ## 6. 失败、取消和恢复流程字符图
@@ -85,7 +86,7 @@ Snapshot 是权威覆盖，不是增量。收到 `message.snapshot` 或 `run.sna
 [Redis 丢失] --> [不伪造缺失 Delta] --> [立即用 MySQL Snapshot 恢复]
 ```
 
-取消后可发送最后一个 `message.snapshot` 和 `run.cancelled`，但绝不能发送 `message.completed` 或 `run.completed`。
+取消后可发送最后一个 `message.snapshot` 和 `run.cancelled`，但绝不能发送 `message.completed`、`run.completed` 或伪造工具成功事件。
 
 ## 7. 权限、安全、并发和幂等规则
 
@@ -114,9 +115,9 @@ Snapshot 是权威覆盖，不是增量。收到 `message.snapshot` 或 `run.sna
 - `Last-Event-ID` 精确重放，游标不存在、过期和来自其他 Run。
 - Snapshot 覆盖本地草稿，旧 Snapshot 不回滚新状态。
 - Redis Stream 丢失、API 重启、浏览器断线和刷新恢复。
-- 取消后没有完成事件，失败事件不泄露内部异常。
+- 取消后没有完成事件，工具失败事件不泄露内部异常。
 - 跨用户建立流被拒，代理不缓存且断开时释放 Redis 连接。
 
 ## 10. 当前限制和后续扩展点
 
-事件只按单 Run 订阅，高频 Delta 仅有限期保留；生命周期审计保存在 MySQL。本信封和未知事件策略已为工具、审批、Skill 和计划事件预留，未来增加类型无需升级 `schema_version`，只有破坏字段语义时才升级。
+事件只按单 Run 订阅，高频 Delta 仅有限期保留；生命周期审计和工具状态保存在 MySQL。本信封和未知事件策略已为计划、Step、Skill 以及未来更细的工具/审批子事件预留，未来增加类型通常无需升级 `schema_version`，只有破坏字段语义时才升级。

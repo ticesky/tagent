@@ -2,7 +2,7 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块以统一流式接口隔离模型供应商，并在任何外部请求前执行首轮 Egress Guard。它提供可重复测试的 Mock Provider 和基于 LangChain 的 Anthropic 兼容 Provider；不负责 Prompt 管理、模型路由、费用结算、工具调用、内容审核或完整企业 DLP。
+本模块以统一流式接口隔离模型供应商，并在任何外部请求前执行首轮 Egress Guard。它提供可重复测试的 Mock Provider 和基于 LangChain 的 Anthropic 兼容 Provider；不负责 Prompt 管理、模型路由、费用结算、工具执行、内容审核或完整企业 DLP。工具循环属于 Agent Runtime 的平台能力。
 
 ## 2. 主要组件及依赖关系
 
@@ -21,7 +21,7 @@ healthcheck() -> HealthStatus
 capabilities() -> ProviderCapabilities
 ```
 
-`stream` 只产出规范化文本 Delta；内部可通过 LangChain 处理厂商 SDK 差异，但对上层仍保持同一条流式契约。供应商错误映射为 `MODEL_TIMEOUT`、`MODEL_AUTH_FAILED`、`MODEL_RATE_LIMITED`、`MODEL_UNAVAILABLE`、`MODEL_PROTOCOL_ERROR`。健康检查不得把用户消息发给供应商。
+`stream` 只产出规范化文本 Delta；内部可通过 LangChain 处理厂商 SDK 差异，但对上层仍保持同一条流式契约。Anthropic Provider 还暴露 `tools=true` 能力，表示 LangChain 适配器具备原生 tool calling 入口，但当前阶段的真实工具执行仍由平台侧工具循环承担。供应商错误映射为 `MODEL_TIMEOUT`、`MODEL_AUTH_FAILED`、`MODEL_RATE_LIMITED`、`MODEL_UNAVAILABLE`、`MODEL_PROTOCOL_ERROR`。健康检查不得把用户消息发给供应商。
 
 ## 4. 数据模型和状态机
 
@@ -111,4 +111,4 @@ Mock 配置由每次运行读取并冻结，避免生成途中环境变化造成
 
 ## 10. 当前限制和后续扩展点
 
-首轮仅支持文本消息、Mock 与 LangChain 适配的 Anthropic 兼容 API；Token 计数可使用供应商近似算法，不作为计费依据。后续可增加模型路由、视觉输入、工具能力、重试预算和完整结构化 DLP，但仍维持统一协议。
+首轮仅支持文本消息、Mock 与 LangChain 适配的 Anthropic 兼容 API；Token 计数可使用供应商近似算法，不作为计费依据。后续可增加模型路由、视觉输入、原生工具调用、重试预算和完整结构化 DLP，但仍维持统一协议。
