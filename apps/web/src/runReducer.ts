@@ -31,6 +31,25 @@ export interface SkillEventState {
   message: string | null;
 }
 
+export interface HistoryHitState {
+  messageId: string;
+  threadId: string;
+  runId: string;
+  sequence: number;
+  role: string;
+  sourceType: string;
+  score: number;
+  snippet: string;
+  contentHash: string;
+  filterReasons: string[];
+  selected: boolean;
+}
+
+export interface HistoryEventState {
+  injectedCount: number;
+  hits: HistoryHitState[];
+}
+
 export interface StreamState {
   runId: string | null;
   status: string;
@@ -39,6 +58,7 @@ export interface StreamState {
   error: string | null;
   toolEvents: ToolEventState[];
   skillEvents: SkillEventState[];
+  historyEvents: HistoryEventState[];
 }
 
 export const initialStream: StreamState = {
@@ -49,6 +69,7 @@ export const initialStream: StreamState = {
   error: null,
   toolEvents: [],
   skillEvents: [],
+  historyEvents: [],
 };
 
 function text(value: unknown, fallback = ""): string {
@@ -173,6 +194,39 @@ function skillFromPayload(
   };
 }
 
+function historyHitFromPayload(payload: Record<string, unknown>): HistoryHitState {
+  return {
+    messageId: text(payload["message_id"], "unknown"),
+    threadId: text(payload["thread_id"], ""),
+    runId: text(payload["run_id"], ""),
+    sequence: Number(payload["sequence"] ?? 0),
+    role: text(payload["role"], "assistant"),
+    sourceType: text(payload["source_type"], "reference"),
+    score: Number(payload["score"] ?? 0),
+    snippet: text(payload["snippet"]),
+    contentHash: text(payload["content_hash"]),
+    filterReasons: Array.isArray(payload["filter_reasons"])
+      ? payload["filter_reasons"].flatMap((item) =>
+          typeof item === "string" ? [item] : [],
+        )
+      : [],
+    selected: Boolean(payload["selected"]),
+  };
+}
+
+function historyFromPayload(payload: Record<string, unknown>): HistoryEventState {
+  return {
+    injectedCount: Number(payload["injected_count"] ?? 0),
+    hits: Array.isArray(payload["hits"])
+      ? payload["hits"].flatMap((item) =>
+          item && typeof item === "object"
+            ? [historyHitFromPayload(item as Record<string, unknown>)]
+            : [],
+        )
+      : [],
+  };
+}
+
 export function reduceRun(
   state: StreamState,
   event: StreamAction,
@@ -282,6 +336,11 @@ export function reduceRun(
           common.skillEvents,
           skillFromPayload(event.payload, "failed"),
         ),
+      };
+    case "history.retrieved":
+      return {
+        ...common,
+        historyEvents: [...common.historyEvents, historyFromPayload(event.payload)],
       };
     default:
       if (import.meta.env["DEV"] === true) {

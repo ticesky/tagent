@@ -107,6 +107,20 @@ trigger_keywords: 写作,润色
 
 成功 Run 后 Worker 会尝试自动抽取长期记忆；上下文过长时只压缩发给模型的上下文，完整历史消息仍保存在 MySQL。
 
+如果要验证历史原文精确检索，先在较早一轮发送包含配置、端口、代码或报错的内容，例如：
+
+```text
+记录一下：BASE_URL=https://api.example.com，端口是 8080。
+```
+
+之后再问：
+
+```text
+你之前说的 BASE_URL 和端口是多少？
+```
+
+页面会在聊天区下方显示“历史原文命中”调试卡片；它只显示安全 snippet，不是用户主动搜索页。
+
 如果要验证 MCP 企业管理，admin 登录后打开左侧 “MCP”：
 
 ```text
@@ -220,6 +234,7 @@ ANTHROPIC_BASE_URL=你的真实base_url
 ANTHROPIC_API_KEY=你的真实key
 ANTHROPIC_MODEL=Claude Sonnet 4.6
 MEMORY_ENABLED=true
+HISTORY_RETRIEVAL_ENABLED=true
 MCP_DATABASE_ENABLED=true
 CREDENTIAL_ENCRYPTION_KEY=请替换成本地随机值
 ```

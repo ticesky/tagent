@@ -2,7 +2,7 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块提供登录、会话列表、历史消息、发送、流式回复、停止、断线重连、刷新恢复、工具/MCP/Skill 状态展示、我的记忆、Skill 简化管理和 MCP 管理。它不提供 Agent 管理、用户管理、复杂审批、RAG 知识库、消息编辑、长期本地归档或离线发送。
+本模块提供登录、会话列表、历史消息、发送、流式回复、停止、断线重连、刷新恢复、工具/MCP/Skill 状态展示、历史原文命中调试、我的记忆、Skill 简化管理和 MCP 管理。它不提供 Agent 管理、用户管理、复杂审批、RAG 知识库、消息编辑、长期本地归档或离线发送。
 
 ## 2. 主要组件及依赖关系
 
@@ -16,6 +16,7 @@
     |     +--[AssistantMessage]
     +--[ToolTimeline]
     +--[SkillTimeline]
+    +--[HistoryTimeline]
     +--[Composer]
     +--[RunStatus]
 ```
@@ -37,7 +38,7 @@ snapshot_received(envelope)
 reset()
 ```
 
-未知事件由 Reducer 安全忽略；开发构建可记录其 `type`、`run_id`、`seq`，不得抛出渲染错误，也不显示空卡片。工具状态事件会单独合并到 `ToolTimeline`，Skill 状态事件会合并到 `SkillTimeline`，二者都不塞进消息列表里冒充聊天气泡。
+未知事件由 Reducer 安全忽略；开发构建可记录其 `type`、`run_id`、`seq`，不得抛出渲染错误，也不显示空卡片。工具状态事件会单独合并到 `ToolTimeline`，Skill 状态事件会合并到 `SkillTimeline`，历史召回事件会合并到 `HistoryTimeline`；这些调试状态都不塞进消息列表里冒充聊天气泡。
 
 ## 4. 数据模型和状态机
 

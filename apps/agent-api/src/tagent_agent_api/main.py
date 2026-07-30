@@ -21,6 +21,7 @@ from .events import append_event, read_stream_events
 from .mcp_probe import McpProbeError, probe_streamable_http_tools
 from .mcp_security import McpSecurityError, validate_mcp_http_url
 from .models import (
+    HistoryRetrievalEvent,
     McpAuditEvent,
     McpCredential,
     McpServer,
@@ -41,6 +42,8 @@ from .schemas import (
     CreateRunRequest,
     CreateSkillRequest,
     CreateThreadRequest,
+    HistoryRetrievalHitResponse,
+    HistoryRetrievalResponse,
     McpServerResponse,
     McpServerTestResponse,
     McpToolResponse,
@@ -90,6 +93,42 @@ def require_admin(identity: Identity) -> None:
 
 def memory_dto(item: UserMemory) -> MemoryResponse:
     return MemoryResponse.model_validate(item, from_attributes=True)
+
+
+def history_retrieval_hit_dto(payload: dict[str, Any]) -> HistoryRetrievalHitResponse:
+    return HistoryRetrievalHitResponse(
+        message_id=str(payload.get("message_id") or ""),
+        thread_id=str(payload.get("thread_id") or ""),
+        run_id=str(payload.get("run_id") or ""),
+        sequence=int(payload.get("sequence") or 0),
+        role=str(payload.get("role") or "user"),
+        source_type=str(payload.get("source_type") or "reference"),
+        score=int(payload.get("score") or 0),
+        snippet=str(payload.get("snippet") or ""),
+        content_hash=str(payload.get("content_hash") or ""),
+        filter_reasons=[str(value) for value in payload.get("filter_reasons") or []],
+        selected=bool(payload.get("selected")),
+    )
+
+
+def history_retrieval_dto(item: HistoryRetrievalEvent) -> HistoryRetrievalResponse:
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    return HistoryRetrievalResponse(
+        id=item.id,
+        run_id=item.run_id,
+        thread_id=item.thread_id,
+        query_hash=item.query_hash,
+        query_preview=item.query_preview,
+        trigger_reason=item.trigger_reason,
+        candidate_count=item.candidate_count,
+        injected_count=item.injected_count,
+        hits=[
+            history_retrieval_hit_dto(payload_item)
+            for payload_item in payload.get("hits") or []
+            if isinstance(payload_item, dict)
+        ],
+        created_at=item.created_at,
+    )
 
 
 def skill_dto(item: SkillPackage) -> SkillResponse:
@@ -256,7 +295,14 @@ async def owned_thread(
 async def owned_run(
     session: AsyncSession, run_id: str, identity: Identity, *, lock: bool = False
 ) -> Run:
-    statement = select(Run).where(Run.id == run_id, Run.user_id == identity.user_id)
+    # Run 不直接保存 org_id，所以必须回连 Thread 同时校验组织与会话所有者，
+    # 避免历史召回、SSE、取消等 Run 级接口在异常数据下跨组织或跨用户读取。
+    statement = select(Run).join(Thread, Run.thread_id == Thread.id).where(
+        Run.id == run_id,
+        Run.user_id == identity.user_id,
+        Thread.org_id == identity.org_id,
+        Thread.user_id == identity.user_id,
+    )
     if lock:
         statement = statement.with_for_update()
     item = await session.scalar(statement)
@@ -331,6 +377,21 @@ async def list_memories(
         .order_by(UserMemory.updated_at.desc())
     )
     return [memory_dto(item) for item in rows]
+
+
+@app.get("/api/v1/runs/{run_id}/history-retrievals", response_model=list[HistoryRetrievalResponse])
+async def list_history_retrievals(
+    run_id: str,
+    identity: Identity = Depends(require_identity),
+    session: AsyncSession = Depends(get_session),
+) -> list[HistoryRetrievalResponse]:
+    await owned_run(session, run_id, identity)
+    rows = await session.scalars(
+        select(HistoryRetrievalEvent)
+        .where(HistoryRetrievalEvent.run_id == run_id)
+        .order_by(HistoryRetrievalEvent.created_at.asc())
+    )
+    return [history_retrieval_dto(item) for item in rows]
 
 
 @app.post("/api/v1/memories", response_model=MemoryResponse, status_code=201)
@@ -1191,11 +1252,7 @@ async def stream_events(
                     has_gap = True
                     break
                 expected_seq += 1
-            if (
-                current_run
-                and current_run.last_seq > after_seq
-                and (not events or has_gap)
-            ):
+            if current_run and current_run.last_seq > after_seq and (not events or has_gap):
                 # Redis Stream 丢失会在 seq 上形成缺口，缺口也可能夹在工具事件和
                 # message.delta 之间。此时不能静默等待或跳过缺失 Delta，否则刷新后
                 # 的活动回复会卡在旧草稿；MySQL 完整草稿作为权威快照覆盖客户端。

@@ -25,6 +25,7 @@
 - [Skill 运行时](modules/skill-runtime.md)
 - [Skill 简化管理](modules/skill-management.md)
 - [记忆与上下文压缩](modules/memory-and-context.md)
+- [历史原文精确检索](modules/history-retrieval.md)
 - [模型 Provider](modules/model-provider.md)
 - [SSE 事件](modules/sse-events.md)
 - [Web 聊天](modules/web-chat.md)

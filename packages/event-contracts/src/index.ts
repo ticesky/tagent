@@ -35,6 +35,7 @@ export const knownEventTypes = [
   "approval.required",
   "skill.matched",
   "skill.failed",
+  "history.retrieved",
 ] as const;
 
 /** 后续模块预留的子事件命名空间；当前客户端要认识主事件，也要安全忽略未知子类型。 */
@@ -44,6 +45,7 @@ export const reservedEventPrefixes = [
   "skill.",
   "tool.",
   "approval.",
+  "history.",
 ] as const;
 
 export type KnownEventType = (typeof knownEventTypes)[number];
@@ -157,4 +159,23 @@ export const skillFailedPayloadSchema = z.object({
   rule_id: z.string().optional(),
   content_hash: z.string().optional(),
   message: z.string().min(1),
+});
+
+export const historyRetrievedHitSchema = z.object({
+  message_id: z.string().min(1),
+  thread_id: z.string().min(1),
+  run_id: z.string().min(1),
+  sequence: z.number().int().nonnegative(),
+  role: z.string().min(1),
+  source_type: z.string().min(1),
+  score: z.number().int(),
+  snippet: z.string(),
+  content_hash: z.string().min(1),
+  filter_reasons: z.array(z.string()),
+  selected: z.boolean(),
+});
+
+export const historyRetrievedPayloadSchema = z.object({
+  injected_count: z.number().int().nonnegative(),
+  hits: z.array(historyRetrievedHitSchema),
 });

@@ -7,7 +7,7 @@
 
 ## 1. 当前状态一句话
 
-当前仓库已经完成单 Agent 企业版雏形：本地认证、会话 / Run / SSE、任务投递、模型 Provider、工具循环、MCP、Skill、长期记忆、短期摘要、上下文压缩和 Web 主链路都已具备基础闭环；后续重点是多 Agent、RAG、审批、企业身份和生产治理。
+当前仓库已经完成单 Agent 企业版雏形：本地认证、会话 / Run / SSE、任务投递、模型 Provider、工具循环、MCP、Skill、长期记忆、短期摘要、上下文压缩、历史原文精确检索和 Web 主链路都已具备基础闭环；后续重点是多 Agent、知识库 RAG、审批、企业身份和生产治理。
 
 ```text
 当前可继续开发的基线
@@ -21,7 +21,7 @@
 [Outbox / Celery / Worker]
        |
        v
-[Memory + Skill + Tool + MCP + Provider]
+[Memory + History Retrieval + Skill + Tool + MCP + Provider]
        |
        v
 [SSE / Web 展示 / 刷新恢复]
@@ -115,6 +115,17 @@ docs/development.md
 下一阶段对应的 docs/modules/*.md
 ```
 
+给新电脑 Codex 的最小启动提示：
+
+```text
+请先阅读 docs/README.md、docs/archive/enterprise-agent-gap.md、
+docs/archive/development-handoff-2026-07-30.md 和 docs/development.md。
+如果要开发某个模块，再阅读对应 docs/modules/*.md。
+当前迁移基线以归档文档和模块文档为准。
+```
+
+`docs/log.md` 如需保留，只建议作为不上下文、不进 Git 的私有冷备。遇到“当时为什么这么决定”的罕见问题时，再用 `rg` 定点搜索关键词，不要整篇打开或交给模型全量消化。
+
 启动方式按 [本地开发指南](../development.md) 执行。建议新电脑先用 Docker 全量模式跑通，再切到 Mac 宿主机混合开发模式。
 
 ```text
@@ -140,9 +151,11 @@ Run、消息、事件、记忆、Skill、MCP 配置和审计事实都以 MySQL �
 
 当前固定 `agent_key=general` 和 `runtime_version=0.1.0`，这是有意保留的基线。后续多 Agent 应在此基础上新增 Agent 配置、版本和绑定，不应推翻现有 Run / Event / Runtime 边界。
 
-### 5.3 上下文压缩不删除完整历史
+### 5.3 上下文压缩不删除完整历史，历史检索只派生索引
 
-长期记忆和短期摘要只影响发给模型的 runtime messages，不删除 `messages` 表中的完整历史。后续 RAG 应从完整历史和知识库中做精确召回，补足摘要丢失的细节。
+长期记忆和短期摘要只影响发给模型的 runtime messages，不删除 `messages` 表中的完整历史。历史原文精确检索 v1 已从 `messages` 和工具完成事件派生 `history_search_index`，用于补回摘要压缩后容易丢失的数字、代码、配置、报错和决策细节。
+
+这条链路仍以 MySQL 为事实来源：索引可以重建，原文仍以 `messages` 为准。后续 RAG 不应重复解决聊天历史原文问题，而应专注知识库文档、企业资料、外部证据和引用来源。
 
 ### 5.4 MCP 先通用接入，再补治理工作台
 
@@ -178,7 +191,6 @@ Anthropic 兼容 Provider 使用 LangChain 适配真实网关差异；取消、�
 2. RAG / 知识库检索
    |
    +--文档上传 / 切片 / 索引
-   +--历史消息精确检索
    +--引用来源和权限隔离
 
 3. 人工审批闭环
@@ -245,6 +257,14 @@ http://localhost:8080
       -> [刷新页面恢复] -> [停止生成] -> [退出登录]
 ```
 
+历史原文精确检索冒烟：
+
+```text
+[较早一轮发送配置/报错/代码] -> [下一轮询问“之前/上次/原文”]
+                          -> [页面出现历史原文命中调试卡片]
+                          -> [模型回答可引用安全 snippet]
+```
+
 如果要继续本机热更新开发，再切到宿主机混合开发模式。
 
 ## 9. 推荐质量命令
@@ -269,13 +289,12 @@ docker compose config --quiet
 
 - `uv run ruff check apps/agent-api/src apps/agent-api/tests apps/agent-worker/src apps/agent-worker/tests`
 - `uv run mypy`
-- `uv run pytest -m "not integration"`：39 passed
+- `uv run pytest -m "not integration"`：43 passed, 2 deselected
 - `pnpm --filter @tagent/event-contracts test`
 - `pnpm --filter @tagent/web test`
 - `pnpm typecheck`
-- `python -m tagent_agent_api.openapi_export --check`
+- `pnpm contracts:check`
 - `docker compose config --quiet`
-- `pnpm --filter @tagent/web lint`
 
 ## 11. 继续开发前的检查清单
 
@@ -292,6 +311,7 @@ docker compose config --quiet
 ## 12. 相关归档
 
 - [企业版 Agent 差距归档](enterprise-agent-gap.md)
+- [历史原文精确检索模块](../modules/history-retrieval.md)
 - [系统架构](../architecture.md)
 - [本地开发指南](../development.md)
 - [测试策略与验收](../testing.md)

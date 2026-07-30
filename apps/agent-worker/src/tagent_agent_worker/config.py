@@ -68,6 +68,12 @@ class WorkerSettings(BaseSettings):
     context_recent_messages: int = 12
     summary_trigger_tokens: int = 6000
     summary_target_tokens: int = 1200
+    history_retrieval_enabled: bool = True
+    history_retrieval_scope: str = "thread"
+    history_retrieval_max_results: int = 5
+    history_retrieval_max_snippet_chars: int = 800
+    history_retrieval_min_score: int = 20
+    history_retrieval_cross_thread_enabled: bool = False
 
     @model_validator(mode="after")
     def _apply_agent_model_alias(self) -> "WorkerSettings":

@@ -1,4 +1,5 @@
 import type {
+  HistoryRetrievalRecord,
   McpServer,
   McpServerTestResult,
   MemoryItem,
@@ -94,6 +95,8 @@ export const createRun = (id: string, content: string) =>
     body: JSON.stringify({ client_message_id: uuid7(), content }),
   });
 export const getRun = (id: string) => request<Run>(`/runs/${id}`);
+export const getRunHistoryRetrievals = (id: string) =>
+  request<HistoryRetrievalRecord[]>(`/runs/${id}/history-retrievals`);
 export const cancelRun = (id: string) =>
   request<Run>(`/runs/${id}/cancel`, { method: "POST" });
 export const listMemories = () => request<MemoryItem[]>("/memories");

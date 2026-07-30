@@ -30,6 +30,33 @@ export interface Message {
   created_at: string;
 }
 
+export interface HistoryRetrievalHit {
+  message_id: string;
+  thread_id: string;
+  run_id: string;
+  sequence: number;
+  role: string;
+  source_type: string;
+  score: number;
+  snippet: string;
+  content_hash: string;
+  filter_reasons: string[];
+  selected: boolean;
+}
+
+export interface HistoryRetrievalRecord {
+  id: string;
+  run_id: string;
+  thread_id: string;
+  query_hash: string;
+  query_preview: string;
+  trigger_reason: string;
+  candidate_count: number;
+  injected_count: number;
+  hits: HistoryRetrievalHit[];
+  created_at: string;
+}
+
 export interface Run {
   id: string;
   thread_id: string;

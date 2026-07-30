@@ -2,14 +2,15 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为记忆上下文、Skill 上下文、工具状态、模型流和可靠回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查、长期记忆、上下文压缩、Skill 匹配、工具/MCP 循环和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理或 RAG。
+本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为记忆上下文、历史原文召回、Skill 上下文、工具状态、模型流和可靠回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查、长期记忆、上下文压缩、历史精确检索、Skill 匹配、工具/MCP 循环和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理或 RAG。
 
 ## 2. 主要组件及依赖关系
 
 - Celery Worker：并发数默认 2，接收 `execute_run(run_id)`。
 - `RunLease`：竞争领取并在 Delta 写入时续租，隔离重复任务。
-- LangGraph：`load_context -> egress_guard -> memory_context -> skill_context -> tool_loop -> call_model -> persist_answer`。
+- LangGraph：`load_context -> egress_guard -> memory_context -> history_retrieval -> skill_context -> tool_loop -> call_model -> persist_answer`。
 - Memory Context：注入长期记忆、短期摘要和最近消息，成功 Run 后刷新摘要和长期记忆。
+- History Retrieval：按需从 `history_search_index` 召回少量历史原文片段，成功 Run 后派生索引。
 - Skill Context：加载 `system/org/user` 三类 Skill，发出 `skill.*` 事件。
 - Tool Loop：在模型调用前执行内置 `calculator` 或 MCP 工具，发出 `tool.*` 和 `approval.required` 事件。
 - Provider Registry：提供 `mock` 或 `anthropic` 流；其中 Anthropic 由 LangChain 适配器承接兼容网关差异。
@@ -29,6 +30,7 @@ stream_model(state, cancel_token) -> AsyncIterator[str]
 maybe_run_tool_loop(run_id, messages, cancel_token) -> messages | cancelled
 maybe_apply_skill_context(run_id, messages, org_id, user_id) -> messages
 build_memory_context_messages(thread_id, org_id, user_id) -> messages
+build_history_retrieval_context(thread_id, org_id, user_id, messages) -> messages
 flush_draft(run_id, content, delta) -> seq
 finish_run(run_id, outcome) -> None
 ```
@@ -46,6 +48,9 @@ finish_run(run_id, outcome) -> None
        v
 [memory_context] --记忆DLP阻断--> [persist_answer: failed]
        | 允许
+       v
+[history_retrieval] --召回失败降级--> [skill_context]
+       | 可注入
        v
 [skill_context] --Skill失败/DLP阻断--> [persist_answer: failed]
        | 无Skill或Skill完成
@@ -75,8 +80,12 @@ finish_run(run_id, outcome) -> None
     |                                  |
     |                                  +--长期记忆/摘要/最近消息
     v                                  v
-[Skill Context] <---------------- [压缩后上下文]
+[History Retrieval] <------------ [压缩后上下文]
     |                                  |
+    |                                  +--history.retrieved
+    v                                  v
+[Skill Context] <---------------- [历史原文system context]
+    |
     |                                  +--skill.matched/failed
     v                                  v
 [Tool Loop] <-------------------- [Skill system context]
@@ -140,6 +149,7 @@ finish_run(run_id, outcome) -> None
 - 工具结果回灌模型前再次做 DLP；命中后只记录规则编号和哈希，不写敏感原文。
 - Skill 正文注入模型前做 DLP；命中后只记录规则编号和哈希，不写敏感原文。
 - 长期记忆和会话摘要注入模型前做 DLP；压缩不删除完整历史消息。
+- 历史召回只读取 active 片段，DLP 命中片段不入 prompt；调试事件只含安全 snippet、哈希和元数据。
 - Checkpoint 不包含 API Key、原始命中敏感文本或不必要的完整提示词。
 - LangGraph 节点保持显式边界；后续 Skill、MCP 和远程工具继续沿用同一租约协议。
 
@@ -166,6 +176,11 @@ finish_run(run_id, outcome) -> None
 | `SKILL_MAX_CONTENT_CHARS` | `8000` | 单个 Skill 最大正文字符数 |
 | `MEMORY_ENABLED` | `true` | 是否启用记忆上下文 |
 | `CONTEXT_RECENT_MESSAGES` | `12` | 最近原文消息数量 |
+| `HISTORY_RETRIEVAL_ENABLED` | `true` | 是否启用历史原文召回 |
+| `HISTORY_RETRIEVAL_SCOPE` | `thread` | 默认只检索当前会话 |
+| `HISTORY_RETRIEVAL_MAX_RESULTS` | `5` | 单次最多注入历史片段 |
+| `HISTORY_RETRIEVAL_MAX_SNIPPET_CHARS` | `800` | 单条历史片段最大字符数 |
+| `HISTORY_RETRIEVAL_MIN_SCORE` | `20` | 历史召回最低分 |
 
 ## 9. 测试场景
 
@@ -177,6 +192,7 @@ finish_run(run_id, outcome) -> None
 - MCP stdio、streamable HTTP、协议错误和远端失败。
 - 三类 Skill 匹配、覆盖、DLP 阻断和上下文注入。
 - 长期记忆注入、自动抽取、摘要覆盖和上下文压缩。
+- 历史原文索引、触发召回、最近消息去重、状态过滤和 `history.retrieved` 事件。
 - Worker 在不同边界崩溃，租约过期后重投并覆盖旧草稿。
 - Redis 不可用时仍保存 MySQL 草稿，客户端通过 Snapshot 恢复。
 

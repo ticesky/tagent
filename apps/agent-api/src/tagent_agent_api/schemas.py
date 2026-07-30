@@ -24,6 +24,33 @@ class MessageResponse(BaseModel):
     created_at: datetime
 
 
+class HistoryRetrievalHitResponse(BaseModel):
+    message_id: str
+    thread_id: str
+    run_id: str
+    sequence: int
+    role: str
+    source_type: str
+    score: int
+    snippet: str
+    content_hash: str
+    filter_reasons: list[str] = Field(default_factory=list)
+    selected: bool
+
+
+class HistoryRetrievalResponse(BaseModel):
+    id: str
+    run_id: str
+    thread_id: str
+    query_hash: str
+    query_preview: str
+    trigger_reason: str
+    candidate_count: int
+    injected_count: int
+    hits: list[HistoryRetrievalHitResponse] = Field(default_factory=list)
+    created_at: datetime
+
+
 class CreateRunRequest(BaseModel):
     client_message_id: str = Field(min_length=1, max_length=36)
     content: str = Field(min_length=1, max_length=100_000)

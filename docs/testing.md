@@ -43,12 +43,14 @@
 - MCP 凭据加密托管、SSRF 阻断、连接池缓存和熔断。
 - Skill 三类加载、覆盖优先级、显式/关键词匹配、DLP 阻断和上下文注入。
 - 记忆 CRUD、长期记忆自动抽取、上下文压缩和摘要覆盖。
+- 历史原文精确检索的索引抽取、DLP 拒绝、最近消息去重、召回排序和 `history.retrieved` 调试事件。
 - 租约竞争、续租、Checkpoint 和草稿阈值。
 - Worker 中断后覆盖旧草稿，不拼接两次输出。
 
 ### SSE 与 Web
 
 - 重放、重复/乱序、游标过期、Snapshot 覆盖和未知事件。
+- `history.retrieved` 可被 Reducer 记录为调试状态，且不影响消息正文。
 - 登录、新建会话、发送、流式回复、刷新恢复、停止和退出。
 - 登录过期、限流、模型失败和网络异常中文提示。
 - LocalStorage/SessionStorage/IndexedDB 不出现认证信息和消息正文。
@@ -111,6 +113,7 @@ FastAPI OpenAPI 是 Python 领域 API 的来源；当前 TypeScript 契约以人
 - MCP 凭据不回显，SSRF 默认阻断内网，连接池工具列表缓存生效。
 - system/org/user 三类 Skill 均可加载并按优先级覆盖。
 - 长期记忆可管理，压缩后仍保留当前输入和最近消息。
+- 历史原文精确检索只召回 active 片段，DLP 命中片段不入 prompt。
 - SSE 断线/刷新恢复，过期游标以 Snapshot 覆盖。
 - Worker 中断重投后不拼接旧草稿。
 - 阶段 0 的质量命令、镜像构建和集成测试通过；Playwright 在后续阶段补齐。

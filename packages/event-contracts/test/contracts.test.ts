@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   approvalRequiredPayloadSchema,
   eventEnvelopeSchema,
+  historyRetrievedPayloadSchema,
   isKnownEventType,
   skillMatchedPayloadSchema,
   toolCompletedPayloadSchema,
@@ -28,6 +29,7 @@ describe("SSE 事件契约", () => {
     expect(isKnownEventType("tool.started")).toBe(true);
     expect(isKnownEventType("approval.required")).toBe(true);
     expect(isKnownEventType("skill.matched")).toBe(true);
+    expect(isKnownEventType("history.retrieved")).toBe(true);
   });
 
   it("接受工具事件的稳定载荷结构", () => {
@@ -69,6 +71,26 @@ describe("SSE 事件契约", () => {
         reason: "explicit",
         status: "matched",
         content_hash: "hash",
+      }).success,
+    ).toBe(true);
+    expect(
+      historyRetrievedPayloadSchema.safeParse({
+        injected_count: 1,
+        hits: [
+          {
+            message_id: "message-1",
+            thread_id: "thread-1",
+            run_id: "run-1",
+            sequence: 3,
+            role: "assistant",
+            source_type: "config",
+            score: 42,
+            snippet: "BASE_URL=https://api.example.com",
+            content_hash: "hash",
+            filter_reasons: ["keyword:base_url"],
+            selected: true,
+          },
+        ],
       }).success,
     ).toBe(true);
   });

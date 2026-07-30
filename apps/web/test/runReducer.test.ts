@@ -195,4 +195,46 @@ describe("运行事件Reducer", () => {
       reason: "explicit",
     });
   });
+
+  it("历史原文命中事件会进入调试状态区且不影响正文", () => {
+    const history = reduceRun(initialStream, {
+      id: "1",
+      seq: 1,
+      schema_version: "1.0",
+      type: "history.retrieved",
+      run_id: "run",
+      thread_id: "thread",
+      payload: {
+        injected_count: 1,
+        hits: [
+          {
+            message_id: "message-1",
+            thread_id: "thread",
+            run_id: "run",
+            sequence: 3,
+            role: "assistant",
+            source_type: "config",
+            score: 42,
+            snippet: "BASE_URL=https://api.example.com",
+            content_hash: "hash",
+            filter_reasons: ["keyword:base_url"],
+            selected: true,
+          },
+        ],
+      },
+    });
+
+    expect(history.historyEvents).toHaveLength(1);
+    expect(history.historyEvents[0]).toMatchObject({
+      injectedCount: 1,
+      hits: [
+        {
+          messageId: "message-1",
+          selected: true,
+          score: 42,
+        },
+      ],
+    });
+    expect(history.content).toBe("");
+  });
 });

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "./api";
 import { reduceRun, initialStream } from "./runReducer";
-import type { SkillEventState, ToolEventState } from "./runReducer";
+import type { HistoryEventState, SkillEventState, ToolEventState } from "./runReducer";
 import { consumeRunEvents } from "./sse";
 import type { McpServer, MemoryItem, SkillPackage, User } from "./types";
 
@@ -222,6 +222,9 @@ export function App() {
           )}
           {stream.skillEvents.length > 0 && (
             <SkillTimeline events={stream.skillEvents} />
+          )}
+          {stream.historyEvents.length > 0 && (
+            <HistoryTimeline events={stream.historyEvents} />
           )}
           {error && <div className="error">{error}</div>}
           {stream.runId && stream.status !== "idle" && (
@@ -509,6 +512,27 @@ function SkillTimeline({ events }: { events: SkillEventState[] }) {
             {item.reason ? `，原因：${item.reason}` : ""}
           </small>
           {item.message && <small>{item.message}</small>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function HistoryTimeline({ events }: { events: HistoryEventState[] }) {
+  return (
+    <section className="history-timeline" aria-label="历史原文命中">
+      {events.map((item, index) => (
+        <div className="history-event" key={`${index}-${item.injectedCount}`}>
+          <span>历史原文命中：{item.injectedCount} 条</span>
+          {item.hits.map((hit) => (
+            <small key={`${hit.threadId}:${hit.messageId}:${hit.sequence}`}>
+              {hit.selected ? "已注入" : "未注入"} · {hit.sourceType} · seq {hit.sequence} · score {hit.score}
+              {hit.snippet ? ` · ${hit.snippet}` : ""}
+              {hit.filterReasons.length > 0
+                ? ` · ${hit.filterReasons.join("，")}`
+                : ""}
+            </small>
+          ))}
         </div>
       ))}
     </section>

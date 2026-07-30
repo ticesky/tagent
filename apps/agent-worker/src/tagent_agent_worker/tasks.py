@@ -18,6 +18,13 @@ from .config import get_worker_settings
 from .database import session_factory
 from .dlp import inspect_egress
 from .graph import build_runtime_graph
+from .history import (
+    HistoryRetrievalSettingsView,
+    build_history_retrieval_context,
+    insert_system_context,
+    record_history_retrieval,
+    refresh_history_search_index,
+)
 from .mcp import mcp_risk_levels
 from .mcp_registry import build_runtime_mcp_servers_json
 from .memory import (
@@ -57,6 +64,19 @@ def memory_settings() -> MemorySettingsView:
         context_recent_messages=settings.context_recent_messages,
         summary_trigger_tokens=settings.summary_trigger_tokens,
         summary_target_tokens=settings.summary_target_tokens,
+    )
+
+
+def history_settings() -> HistoryRetrievalSettingsView:
+    return HistoryRetrievalSettingsView(
+        history_retrieval_enabled=settings.history_retrieval_enabled,
+        history_retrieval_scope=settings.history_retrieval_scope,
+        history_retrieval_max_results=settings.history_retrieval_max_results,
+        history_retrieval_max_snippet_chars=settings.history_retrieval_max_snippet_chars,
+        history_retrieval_min_score=settings.history_retrieval_min_score,
+        history_retrieval_cross_thread_enabled=settings.history_retrieval_cross_thread_enabled,
+        context_recent_messages=settings.context_recent_messages,
+        context_max_tokens=settings.context_max_tokens,
     )
 
 
@@ -258,9 +278,7 @@ async def maybe_run_tool_loop(
             checkpoint_stage="tool_dlp_blocked",
             checkpoint_state=failed_payload,
         )
-        raise RuntimeError(
-            f"TOOL_DLP_BLOCKED:{violation.rule_id}:{violation.content_hash}"
-        )
+        raise RuntimeError(f"TOOL_DLP_BLOCKED:{violation.rule_id}:{violation.content_hash}")
 
     completed_payload = {
         "tool_call_id": tool_call.tool_call_id,
@@ -344,9 +362,7 @@ async def maybe_apply_skill_context(
                 checkpoint_stage="skill_dlp_blocked",
                 checkpoint_state=failed_payload,
             )
-            raise RuntimeError(
-                f"SKILL_DLP_BLOCKED:{violation.rule_id}:{violation.content_hash}"
-            )
+            raise RuntimeError(f"SKILL_DLP_BLOCKED:{violation.rule_id}:{violation.content_hash}")
     for match in matches:
         payload = {
             "skill_key": match.skill.skill_key,
@@ -367,7 +383,7 @@ async def maybe_apply_skill_context(
         ):
             return None
     context = build_skill_context(matches)
-    return ([context] if context else []) + messages
+    return insert_system_context(messages, context)
 
 
 async def execute_run(run_id: str) -> None:
@@ -451,6 +467,33 @@ async def execute_run(run_id: str) -> None:
             raise RuntimeError(
                 f"MEMORY_DLP_BLOCKED:{memory_violation.rule_id}:{memory_violation.content_hash}"
             )
+        async with session_factory() as history_session:
+            runtime_messages, history_payload = await build_history_retrieval_context(
+                history_session,
+                thread_id=thread.id,
+                org_id=org_id,
+                user_id=user_id,
+                current_sequence=input_sequence,
+                original_content=input_message.content,
+                provider=provider,
+                settings=history_settings(),
+                messages=runtime_messages,
+            )
+        if history_payload is not None:
+            try:
+                await record_history_retrieval(
+                    redis,
+                    run_id=run_id,
+                    thread_id=thread.id,
+                    org_id=org_id,
+                    user_id=user_id,
+                    trigger_reason=str(history_payload.get("trigger_reason") or "history_hint"),
+                    original_content=input_message.content,
+                    payload=history_payload,
+                )
+            except Exception:  # noqa: BLE001
+                # 历史召回只是上下文增强，审计写失败不能阻断主 Run。
+                history_payload = None
         skill_messages = await maybe_apply_skill_context(
             run_id,
             input_message.content,
@@ -570,6 +613,14 @@ async def postprocess_memory(
                 ],
                 provider=provider,
                 settings=memory_settings(),
+            )
+            await refresh_history_search_index(
+                session,
+                run_id=run_id,
+                thread_id=thread_id,
+                org_id=org_id,
+                user_id=user_id,
+                settings=history_settings(),
             )
             await session.commit()
     except Exception:  # noqa: BLE001
@@ -739,9 +790,7 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
             elif raw_code == "SKILL_DLP_BLOCKED" and dlp_rule:
                 run.error_message = f"Skill 内容被规则 {dlp_rule} 阻断"
             elif raw_code == "TOOL_DLP_BLOCKED" and dlp_rule:
-                run.error_message = (
-                    f"工具出站内容被规则 {dlp_rule} 阻断"
-                )
+                run.error_message = f"工具出站内容被规则 {dlp_rule} 阻断"
             elif dlp_rule:
                 run.error_message = f"出站内容被规则 {dlp_rule} 阻断"
             else:
