@@ -9,6 +9,11 @@
 - [测试策略](testing.md)：自动化分层、故障注入、契约与验收。
 - [运维手册](operations.md)：健康、配置、恢复、备份、容量与发布。
 
+## 归档
+
+- [企业版 Agent 差距归档](archive/enterprise-agent-gap.md)：按 2026-07-30 快照对照最初企业版目标、当前实现和后续差距。
+- [开发迁移交接记录](archive/development-handoff-2026-07-30.md)：迁移到新电脑继续开发时的上下文、关键取舍和验证入口。
+
 ## 模块设计
 
 - [本地认证](modules/authentication.md)
