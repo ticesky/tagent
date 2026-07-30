@@ -46,10 +46,28 @@ class WorkerSettings(BaseSettings):
     tool_require_approval: bool = False
     mcp_enabled: bool = True
     mcp_servers_json: str = "[]"
+    mcp_database_enabled: bool = True
+    mcp_allow_http: bool = False
+    mcp_allow_private_hosts: bool = False
+    mcp_pool_max_connections: int = 4
+    mcp_pool_idle_seconds: int = 60
+    mcp_tool_cache_ttl_seconds: int = 60
+    mcp_circuit_breaker_failures: int = 3
+    mcp_circuit_breaker_seconds: int = 30
+    credential_encryption_key: str = Field(
+        min_length=16, default="development-credential-key-change-me"
+    )
     skill_enabled: bool = True
     skill_root_dir: str = "skills"
     skill_max_matches: int = 5
     skill_max_content_chars: int = 8000
+    memory_enabled: bool = True
+    long_memory_enabled: bool = True
+    memory_max_items: int = 20
+    context_max_tokens: int = 12000
+    context_recent_messages: int = 12
+    summary_trigger_tokens: int = 6000
+    summary_target_tokens: int = 1200
 
     @model_validator(mode="after")
     def _apply_agent_model_alias(self) -> "WorkerSettings":

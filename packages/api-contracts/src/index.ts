@@ -50,6 +50,57 @@ export interface CreateThreadRequest {
   title?: string;
 }
 
+export interface MemoryItem {
+  id: string;
+  content: string;
+  memory_type: string;
+  status: "active" | "disabled" | "deleted";
+  confidence: number;
+  source_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillPackage {
+  id: string;
+  scope: "system" | "org" | "user";
+  org_id: string | null;
+  user_id: string | null;
+  skill_key: string;
+  version: string;
+  name: string;
+  description: string;
+  status: "active" | "disabled" | "deleted";
+  trigger_keywords: string[];
+  always_on: boolean;
+  content: string;
+  content_sha256: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  transport: "stdio" | "streamable_http";
+  command: string | null;
+  args: string[];
+  cwd: string | null;
+  env: Record<string, string>;
+  inherit_env: boolean;
+  url: string | null;
+  headers: Record<string, string>;
+  credential_header_names: string[];
+  credential_env_names: string[];
+  risk_level: "low" | "medium" | "high";
+  status: "active" | "disabled" | "deleted";
+  allow_http: boolean;
+  allow_private_hosts: boolean;
+  allowed_hosts: string[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LoginRequest {
   username: string;
   password: string;

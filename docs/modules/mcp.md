@@ -2,7 +2,7 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块提供通用 MCP 客户端能力，让 Agent Worker 可以发现和调用外部 MCP Server 暴露的工具。当前支持 `stdio` 与 `streamable_http` 两类传输，覆盖 `initialize`、`notifications/initialized`、`tools/list`、`tools/call` 的基础协议闭环。它负责连接、会话头、JSON-RPC 错误映射、工具结果规范化和安全执行边界；不负责 MCP Server 的安装、凭据轮换、UI 管理、SSRF 完整防护和人工审批 API。
+本模块提供通用 MCP 客户端能力，让 Agent Worker 可以发现和调用外部 MCP Server 暴露的工具。当前支持 `stdio` 与 `streamable_http` 两类传输，覆盖 `initialize`、`notifications/initialized`、`tools/list`、`tools/call` 的基础协议闭环。连接池、凭据托管、SSRF 防护和管理 API 见 [MCP 企业增强](mcp-enterprise.md)；本模块不负责 MCP Server 的安装和复杂人工审批 API。
 
 ## 2. 主要组件及依赖关系
 
@@ -181,4 +181,4 @@ tool.requested -> tool.started -> tool.completed
 
 ## 10. 当前限制和后续扩展点
 
-当前 MCP 调用是短会话模式：每次发现或调用都会初始化一次 MCP Server，胜在隔离和实现简单；后续可增加长连接池、server 健康缓存、工具列表缓存、SSRF 白名单、熔断、凭据托管、管理员 UI 和人工审批 API。
+当前 MCP 客户端已由企业增强模块接入连接池、工具列表缓存、SSRF 白名单、熔断、凭据托管和管理员管理入口。后续主要扩展是复杂审批、凭据轮换和后台健康探测。

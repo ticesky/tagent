@@ -19,6 +19,13 @@ from .database import session_factory
 from .dlp import inspect_egress
 from .graph import build_runtime_graph
 from .mcp import mcp_risk_levels
+from .mcp_registry import build_runtime_mcp_servers_json
+from .memory import (
+    MemorySettingsView,
+    build_memory_context_messages,
+    extract_and_store_long_memories,
+    refresh_thread_summary,
+)
 from .providers import build_provider
 from .skills import build_skill_context, load_skills, select_matching_skills
 from .tools import (
@@ -39,6 +46,18 @@ celery_app.conf.update(
     accept_content=["json"],
     broker_connection_retry_on_startup=True,
 )
+
+
+def memory_settings() -> MemorySettingsView:
+    return MemorySettingsView(
+        memory_enabled=settings.memory_enabled,
+        long_memory_enabled=settings.long_memory_enabled,
+        memory_max_items=settings.memory_max_items,
+        context_max_tokens=settings.context_max_tokens,
+        context_recent_messages=settings.context_recent_messages,
+        summary_trigger_tokens=settings.summary_trigger_tokens,
+        summary_target_tokens=settings.summary_target_tokens,
+    )
 
 
 async def save_checkpoint(session: Any, run_id: str, stage: str, state: dict[str, Any]) -> None:
@@ -81,6 +100,8 @@ async def maybe_run_tool_loop(
     original_content: str,
     messages: list[dict[str, str]],
     redis: Redis,
+    *,
+    org_id: str,
 ) -> list[dict[str, str]] | None:
     """执行首轮最小工具循环。
 
@@ -91,7 +112,16 @@ async def maybe_run_tool_loop(
 
     if not settings.tool_execution_enabled:
         return messages
-    risk_levels = mcp_risk_levels(settings.mcp_servers_json) if settings.mcp_enabled else {}
+    runtime_mcp_servers_json = "[]"
+    if settings.mcp_enabled:
+        if settings.mcp_database_enabled:
+            async with session_factory() as session:
+                runtime_mcp_servers_json = await build_runtime_mcp_servers_json(
+                    session, org_id=org_id, settings=settings
+                )
+        else:
+            runtime_mcp_servers_json = settings.mcp_servers_json
+    risk_levels = mcp_risk_levels(runtime_mcp_servers_json) if settings.mcp_enabled else {}
     tool_call = detect_tool_call(run_id, original_content, risk_levels)
     if tool_call is None:
         return messages
@@ -183,7 +213,7 @@ async def maybe_run_tool_loop(
         result = await run_tool(
             tool_call,
             timeout_seconds=settings.tool_timeout_seconds,
-            mcp_servers_json=settings.mcp_servers_json if settings.mcp_enabled else "[]",
+            mcp_servers_json=runtime_mcp_servers_json if settings.mcp_enabled else "[]",
         )
     except ToolError as exc:
         failed_payload = {
@@ -369,6 +399,7 @@ async def execute_run(run_id: str) -> None:
                 raise RuntimeError("RUN_THREAD_MISSING")
             org_id = thread.org_id
             user_id = run.user_id
+            input_sequence = input_message.sequence
             # 恢复时覆盖未完成草稿，明确牺牲Token级续写来避免两次生成内容拼接。
             if run.cancel_requested or run.status == "cancelling":
                 await session.rollback()
@@ -386,6 +417,7 @@ async def execute_run(run_id: str) -> None:
             await append_event(session, run, "run.started", {"status": "running"})
             await session.commit()
 
+        provider = build_provider(settings)
         graph = build_runtime_graph()
         state = await graph.ainvoke(
             {
@@ -404,10 +436,25 @@ async def execute_run(run_id: str) -> None:
                 )
                 await session.commit()
             raise RuntimeError(f"DLP_BLOCKED:{state['dlp_rule']}:{state['dlp_hash']}")
+        async with session_factory() as memory_session:
+            runtime_messages = await build_memory_context_messages(
+                memory_session,
+                thread_id=thread.id,
+                org_id=org_id,
+                user_id=user_id,
+                current_sequence=input_sequence,
+                provider=provider,
+                settings=memory_settings(),
+            )
+        memory_violation = inspect_egress("\n".join(item["content"] for item in runtime_messages))
+        if memory_violation is not None:
+            raise RuntimeError(
+                f"MEMORY_DLP_BLOCKED:{memory_violation.rule_id}:{memory_violation.content_hash}"
+            )
         skill_messages = await maybe_apply_skill_context(
             run_id,
             input_message.content,
-            state["messages"],
+            runtime_messages,
             redis,
             org_id=org_id,
             user_id=user_id,
@@ -419,10 +466,10 @@ async def execute_run(run_id: str) -> None:
             input_message.content,
             skill_messages,
             redis,
+            org_id=org_id,
         )
         if tool_messages is None:
             return
-        provider = build_provider(settings)
         content = ""
         buffer = ""
         last_flush = asyncio.get_running_loop().time()
@@ -456,6 +503,15 @@ async def execute_run(run_id: str) -> None:
             last_generated = content
             await flush_delta(run_id, content, buffer, redis, persist_draft=True)
         await finalize_success(run_id, content, redis)
+        await postprocess_memory(
+            run_id,
+            thread.id,
+            org_id,
+            user_id,
+            input_message.content,
+            content,
+            provider,
+        )
     except Exception as exc:
         # 取消与模型异常可能竞态；终态写入前再检查权威取消标记，确保取消后不发失败/完成。
         if isinstance(exc, ConnectionError) and str(exc) == "RUN_LEASE_BUSY":
@@ -484,6 +540,41 @@ async def execute_run(run_id: str) -> None:
             await finalize_failure(run_id, exc, redis)
     finally:
         await redis.aclose()
+
+
+async def postprocess_memory(
+    run_id: str,
+    thread_id: str,
+    org_id: str,
+    user_id: str,
+    user_content: str,
+    assistant_content: str,
+    provider: Any,
+) -> None:
+    try:
+        async with session_factory() as session:
+            await refresh_thread_summary(
+                session,
+                thread_id=thread_id,
+                provider=provider,
+                settings=memory_settings(),
+            )
+            await extract_and_store_long_memories(
+                session,
+                org_id=org_id,
+                user_id=user_id,
+                run_id=run_id,
+                messages=[
+                    {"role": "user", "content": user_content},
+                    {"role": "assistant", "content": assistant_content},
+                ],
+                provider=provider,
+                settings=memory_settings(),
+            )
+            await session.commit()
+    except Exception:  # noqa: BLE001
+        # 记忆后处理不能反向污染已经成功的 Run；失败只影响后续上下文优化。
+        return
 
 
 async def cancel_requested(run_id: str, redis: Redis) -> bool:
@@ -578,6 +669,7 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
     raw_code = str(exc).split(":", 1)[0][:100]
     if raw_code not in {
         "DLP_BLOCKED",
+        "MEMORY_DLP_BLOCKED",
         "TOOL_DLP_BLOCKED",
         "TOOL_NOT_FOUND",
         "TOOL_TIMEOUT",
@@ -592,6 +684,14 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
         "MCP_CONNECTION_FAILED",
         "MCP_PROTOCOL_ERROR",
         "MCP_HTTP_ERROR",
+        "MCP_URL_INVALID",
+        "MCP_URL_CREDENTIAL_FORBIDDEN",
+        "MCP_HTTP_FORBIDDEN",
+        "MCP_HOST_NOT_ALLOWED",
+        "MCP_PRIVATE_HOST_BLOCKED",
+        "MCP_METADATA_BLOCKED",
+        "MCP_DNS_FAILED",
+        "MCP_CIRCUIT_OPEN",
         "SKILL_LOAD_FAILED",
         "SKILL_DLP_BLOCKED",
         "MOCK_MODEL_FAILURE",
@@ -606,7 +706,12 @@ async def finalize_failure(run_id: str, exc: Exception, redis: Redis) -> None:
             raw_code = "RUN_FAILED"
     # DLP 审计只保存规则编号和提示词哈希，绝不记录命中的敏感原文。
     dlp_parts = str(exc).split(":", 2)
-    is_dlp = raw_code in {"DLP_BLOCKED", "TOOL_DLP_BLOCKED", "SKILL_DLP_BLOCKED"}
+    is_dlp = raw_code in {
+        "DLP_BLOCKED",
+        "MEMORY_DLP_BLOCKED",
+        "TOOL_DLP_BLOCKED",
+        "SKILL_DLP_BLOCKED",
+    }
     dlp_rule = dlp_parts[1] if is_dlp and len(dlp_parts) > 1 else None
     dlp_hash = dlp_parts[2] if is_dlp and len(dlp_parts) > 2 else None
     code = raw_code

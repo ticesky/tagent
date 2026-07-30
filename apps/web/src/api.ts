@@ -1,4 +1,13 @@
-import type { Message, Run, Thread, User } from "./types";
+import type {
+  McpServer,
+  McpServerTestResult,
+  MemoryItem,
+  Message,
+  Run,
+  SkillPackage,
+  Thread,
+  User,
+} from "./types";
 
 let csrfToken = "";
 export const setCsrf = (value: string): void => {
@@ -40,9 +49,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(
       typeof body.detail === "object"
         ? (body.detail.code ?? "REQUEST_FAILED")
-        : (body.detail ?? "REQUEST_FAILED"),
+      : (body.detail ?? "REQUEST_FAILED"),
     );
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 export async function bootstrapCsrf(): Promise<string> {
@@ -86,6 +96,98 @@ export const createRun = (id: string, content: string) =>
 export const getRun = (id: string) => request<Run>(`/runs/${id}`);
 export const cancelRun = (id: string) =>
   request<Run>(`/runs/${id}/cancel`, { method: "POST" });
+export const listMemories = () => request<MemoryItem[]>("/memories");
+export const createMemory = (content: string, memoryType = "fact") =>
+  request<MemoryItem>("/memories", {
+    method: "POST",
+    body: JSON.stringify({ content, memory_type: memoryType }),
+  });
+export const updateMemory = (
+  id: string,
+  body: { content?: string; memory_type?: string; status?: string },
+) =>
+  request<MemoryItem>(`/memories/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+export const deleteMemory = (id: string) =>
+  request<void>(`/memories/${id}`, { method: "DELETE" });
+export const listSkills = () => request<SkillPackage[]>("/skills");
+export const createSkill = (body: {
+  scope: "system" | "org" | "user";
+  skill_key: string;
+  name: string;
+  content: string;
+  trigger_keywords: string[];
+}) =>
+  request<SkillPackage>("/skills", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+export const updateSkill = (
+  id: string,
+  body: Partial<{
+    name: string;
+    description: string;
+    trigger_keywords: string[];
+    always_on: boolean;
+    content: string;
+    status: string;
+  }>,
+) =>
+  request<SkillPackage>(`/skills/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+export const validateSkill = (id: string) =>
+  request<{ ok: boolean; errors: string[] }>(`/skills/${id}/validate`, {
+    method: "POST",
+  });
+export const enableSkill = (id: string) =>
+  request<SkillPackage>(`/skills/${id}/enable`, { method: "POST" });
+export const disableSkill = (id: string) =>
+  request<SkillPackage>(`/skills/${id}/disable`, { method: "POST" });
+export const listMcpServers = () =>
+  request<McpServer[]>("/admin/mcp/servers");
+export const createMcpServer = (body: {
+  name: string;
+  transport: "stdio" | "streamable_http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  credential_headers?: Record<string, string>;
+  risk_level: "low" | "medium" | "high";
+  status: string;
+  allow_http?: boolean;
+  allow_private_hosts?: boolean;
+}) =>
+  request<McpServer>("/admin/mcp/servers", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+export const updateMcpServer = (
+  id: string,
+  body: Partial<{
+    command: string;
+    args: string[];
+    url: string;
+    headers: Record<string, string>;
+    credential_headers: Record<string, string>;
+    risk_level: "low" | "medium" | "high";
+    status: string;
+    allow_http: boolean;
+    allow_private_hosts: boolean;
+  }>,
+) =>
+  request<McpServer>(`/admin/mcp/servers/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+export const testMcpServer = (id: string) =>
+  request<McpServerTestResult>(`/admin/mcp/servers/${id}/test`, {
+    method: "POST",
+  });
 export const clearAuthState = (): void => {
   csrfToken = "";
 };

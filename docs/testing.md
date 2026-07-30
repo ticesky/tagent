@@ -40,7 +40,9 @@
 - DLP 四类阻断，命中时外部调用次数为零且日志无原文。
 - 工具解析、calculator 计算、审批阻断、工具超时和工具 DLP。
 - MCP stdio、streamable HTTP、会话头、SSE 响应解析和 JSON-RPC 错误映射。
+- MCP 凭据加密托管、SSRF 阻断、连接池缓存和熔断。
 - Skill 三类加载、覆盖优先级、显式/关键词匹配、DLP 阻断和上下文注入。
+- 记忆 CRUD、长期记忆自动抽取、上下文压缩和摘要覆盖。
 - 租约竞争、续租、Checkpoint 和草稿阈值。
 - Worker 中断后覆盖旧草稿，不拼接两次输出。
 
@@ -66,7 +68,7 @@
               +--最终内容没有旧新拼接
 ```
 
-类似地，停止 Redis 验证 MySQL 草稿继续作为恢复来源；发送 `tool.requested` 后故意触发审批阻断、参数非法、MCP 连接失败或工具超时，验证 `tool.failed` 与 `run.failed` 的顺序；创建命中 DLP 的 Skill 验证 `skill.failed` 与 `run.failed`；配置模型超时验证 `run.failed`；让 Dispatcher 在发布确认后、标记前退出验证重复投递被 Worker 吸收。故障测试不得依赖破坏性 Docker 清理。
+类似地，停止 Redis 验证 MySQL 草稿继续作为恢复来源；发送 `tool.requested` 后故意触发审批阻断、参数非法、MCP 连接失败或工具超时，验证 `tool.failed` 与 `run.failed` 的顺序；创建命中 DLP 的 Skill 或记忆验证阻断；配置模型超时验证 `run.failed`；让 Dispatcher 在发布确认后、标记前退出验证重复投递被 Worker 吸收。故障测试不得依赖破坏性 Docker 清理。
 
 ## 命令
 
@@ -106,7 +108,9 @@ FastAPI OpenAPI 是 Python 领域 API 的来源；当前 TypeScript 契约以人
 - 停止后保留部分回复且没有完成事件。
 - 工具事件按顺序可见，审批阻断和工具失败都能映射到中文错误。
 - MCP 的 stdio 和 streamable HTTP 最小服务都可调用。
+- MCP 凭据不回显，SSRF 默认阻断内网，连接池工具列表缓存生效。
 - system/org/user 三类 Skill 均可加载并按优先级覆盖。
+- 长期记忆可管理，压缩后仍保留当前输入和最近消息。
 - SSE 断线/刷新恢复，过期游标以 Snapshot 覆盖。
 - Worker 中断重投后不拼接旧草稿。
 - 阶段 0 的质量命令、镜像构建和集成测试通过；Playwright 在后续阶段补齐。

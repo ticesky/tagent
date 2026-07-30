@@ -51,13 +51,13 @@ def pytest_configure(config) -> None:
     _activate_integration_runtime()
 
 
-def auth_header(user_id: str = "user-1") -> dict[str, str]:
+def auth_header(user_id: str = "user-1", role: str = "user") -> dict[str, str]:
     now = datetime.now(UTC)
     token = jwt.encode(
         {
             "sub": user_id,
             "username": user_id,
-            "role": "user",
+            "role": role,
             "iss": "tagent-bff",
             "aud": "tagent-agent-api",
             "iat": now,

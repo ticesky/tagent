@@ -4,7 +4,7 @@
 
 当前阶段交付一个单 Agent 聊天纵向切片：浏览器经 BFF 完成本地认证，FastAPI 以事务创建消息与 Run，Dispatcher 通过 Outbox 至少一次投递，Worker 用租约与 LangGraph 执行 Skill 匹配、工具/MCP 调用和模型生成，页面通过 SSE 实时展示并能在断线、刷新、取消和 Worker 中断后恢复。
 
-当前已实现内置工具、`stdio` / `streamable_http` MCP 客户端，以及 `system` / `org` / `user` 三类 Skill 运行时；仍刻意不实现多 Agent 管理、Skill 管理页面、MCP 凭据托管、长期记忆、上下文压缩和 RAG。系统继续保留稳定事件信封、固定 `agent_key`、`runtime_version`、Checkpoint 和 Future Event 扩展边界，后续模块不需要推翻现有数据面。
+当前已实现内置工具、`stdio` / `streamable_http` MCP 客户端、MCP 企业管理增强、`system` / `org` / `user` 三类 Skill 运行时、Skill 简化管理、长期记忆、短期摘要和上下文压缩；仍刻意不实现多 Agent 管理、复杂审批流和 RAG。系统继续保留稳定事件信封、固定 `agent_key`、`runtime_version`、Checkpoint 和 Future Event 扩展边界，后续模块不需要推翻现有数据面。
 
 ## 服务边界
 
@@ -33,7 +33,7 @@
                                               [Worker x2]
                                                    |
                                                    v
-                                  [LangGraph / Skill / Tool / MCP]
+                             [LangGraph / Memory / Skill / Tool / MCP]
                                                    |
                                                    v
                                               [Provider]
@@ -85,7 +85,7 @@
                                       [SSE -> React]
 ```
 
-默认 `MODEL_PROVIDER=mock`，因此不配置外部密钥也能完成全链路；MCP 默认空配置，Skill 默认从 `skills/` 目录和 `skill_packages` 表加载。
+默认 `MODEL_PROVIDER=mock`，因此不配置外部密钥也能完成全链路；MCP 可从数据库和环境变量加载，Skill 默认从 `skills/` 目录和 `skill_packages` 表加载，记忆与摘要保存在 MySQL。
 
 ## 失败、取消与恢复
 
@@ -127,7 +127,7 @@
        v
 [任务边界] --状态/租约校验--> [Runtime]
        |
-       | Egress Guard + Skill DLP + Tool DLP
+       | Egress Guard + Memory/Skill/Tool DLP + MCP SSRF Guard
        v
 [外部模型 / MCP 边界]
 ```
@@ -142,6 +142,7 @@
 - Outbox/Celery 是至少一次投递；Run 状态、租约和行锁实现单次有效写入。
 - 生命周期与 Snapshot 以 MySQL 为准；实时 Delta 可丢失但可由草稿恢复。
 - 工具、MCP 和 Skill 状态事件先落 MySQL，再发布 Redis；高频 Delta 仍只把 MySQL 草稿作为恢复事实来源。
+- 长期记忆按用户隔离，删除后不再注入；会话摘要覆盖写入，不删除完整历史消息。
 - Run 内 `seq` 单调递增，前端按 `run_id + seq` 去重。
 
 ## 部署拓扑与资源约束

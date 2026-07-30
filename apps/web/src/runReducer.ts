@@ -61,6 +61,8 @@ function runErrorMessage(code: string): string {
       return "输入内容触发安全阻断";
     case "TOOL_DLP_BLOCKED":
       return "工具结果触发安全阻断";
+    case "MEMORY_DLP_BLOCKED":
+      return "记忆内容触发安全阻断";
     case "TOOL_APPROVAL_REQUIRED":
       return "工具需要人工审批";
     case "TOOL_TIMEOUT":
@@ -81,6 +83,15 @@ function runErrorMessage(code: string): string {
       return "MCP 协议错误";
     case "MCP_HTTP_ERROR":
       return "MCP HTTP 调用失败";
+    case "MCP_HTTP_FORBIDDEN":
+      return "MCP 默认要求 HTTPS";
+    case "MCP_PRIVATE_HOST_BLOCKED":
+    case "MCP_METADATA_BLOCKED":
+      return "MCP 地址触发 SSRF 防护";
+    case "MCP_CIRCUIT_OPEN":
+      return "MCP 服务暂时熔断";
+    case "MCP_HOST_NOT_ALLOWED":
+      return "MCP 地址不在白名单内";
     case "MCP_TOOL_FAILED":
     case "MCP_TOOL_INVALID":
       return "MCP 工具调用失败";

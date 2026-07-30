@@ -79,6 +79,22 @@ aside nav {
   overflow: auto;
   flex: 1;
 }
+.side-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 14px;
+}
+.side-tabs button {
+  border: 0;
+  text-align: left;
+  padding: 9px;
+  border-radius: 8px;
+  background: transparent;
+  color: #cbd3e8;
+  cursor: pointer;
+  font-size: 13px;
+}
 aside nav button,
 aside footer button {
   border: 0;
@@ -198,6 +214,75 @@ article p {
 .tool-event small,
 .skill-event small {
   color: #6a748b;
+}
+.admin-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-height: 100vh;
+  overflow: auto;
+  padding: 28px;
+}
+.admin-page h2,
+.admin-page p {
+  margin: 0;
+}
+.admin-page p {
+  color: #6a748b;
+}
+.admin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid #e1e5ef;
+  border-radius: 14px;
+  background: #fff;
+  padding: 14px;
+}
+.admin-card textarea {
+  min-height: 96px;
+}
+.admin-card pre {
+  white-space: pre-wrap;
+  color: #6a748b;
+  background: #f6f7fb;
+  border-radius: 10px;
+  padding: 10px;
+}
+.inline-form {
+  display: flex;
+  gap: 8px;
+}
+.inline-form input,
+.grid-form input,
+.grid-form select,
+.admin-card input,
+.admin-card textarea,
+.admin-card select {
+  border: 1px solid #cbd1df;
+  border-radius: 10px;
+  padding: 10px;
+}
+.inline-form input {
+  flex: 1;
+}
+.grid-form {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.row-actions {
+  display: flex;
+  gap: 8px;
+}
+.notice {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 12px;
+  padding: 10px 12px;
 }
 .login .error {
   margin: 8px 0;

@@ -5,6 +5,8 @@ import httpx
 import pytest
 
 from tagent_agent_worker.mcp import (
+    McpClientError,
+    McpConnectionPool,
     _decode_sse_json,
     call_mcp_tool,
     list_mcp_tools,
@@ -127,9 +129,91 @@ async def test_streamable_http_mcp_可处理会话头与sse响应(monkeypatch: p
 
     monkeypatch.setattr(mcp_module.httpx, "AsyncClient", _FakeClient)
     raw = json.dumps(
-        [{"name": "remote", "transport": "streamable_http", "url": "http://127.0.0.1/mcp"}]
+        [
+            {
+                "name": "remote",
+                "transport": "streamable_http",
+                "url": "http://127.0.0.1/mcp",
+                "allow_http": True,
+                "allow_private_hosts": True,
+            }
+        ]
     )
 
     result = await call_mcp_tool(raw, "remote", "ping", {})
 
     assert result == "pong"
+
+
+@pytest.mark.asyncio
+async def test_streamable_http_mcp_默认阻断内网地址() -> None:
+    raw = json.dumps(
+        [{"name": "remote", "transport": "streamable_http", "url": "http://127.0.0.1/mcp"}]
+    )
+
+    with pytest.raises(McpClientError) as error:
+        await call_mcp_tool(raw, "remote", "ping", {})
+
+    assert error.value.error_code == "MCP_HTTP_FORBIDDEN"
+
+
+@pytest.mark.asyncio
+async def test_mcp连接池会缓存_tools_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tagent_agent_worker.mcp as mcp_module
+
+    calls = 0
+
+    class _FakeClient:
+        def __init__(self, **_: object) -> None:
+            return None
+
+        async def post(
+            self, url: str, headers: dict[str, str], json: dict[str, object]
+        ) -> httpx.Response:
+            nonlocal calls
+            method = json.get("method")
+            if method == "initialize":
+                return httpx.Response(200, json={"jsonrpc": "2.0", "id": json["id"], "result": {}})
+            if method == "notifications/initialized":
+                return httpx.Response(202)
+            calls += 1
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": json["id"],
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "ping",
+                                "description": "测试",
+                                "inputSchema": {"type": "object"},
+                            }
+                        ]
+                    },
+                },
+            )
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(mcp_module.httpx, "AsyncClient", _FakeClient)
+    raw = json.dumps(
+        [
+            {
+                "name": "remote",
+                "transport": "streamable_http",
+                "url": "http://127.0.0.1/mcp",
+                "allow_http": True,
+                "allow_private_hosts": True,
+                "tool_cache_ttl_seconds": 60,
+            }
+        ]
+    )
+    pool = McpConnectionPool()
+
+    first = await pool.list_tools(raw)
+    second = await pool.list_tools(raw)
+
+    assert first[0].name == second[0].name == "ping"
+    assert calls == 1

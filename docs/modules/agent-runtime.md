@@ -2,13 +2,14 @@
 
 ## 1. 模块目标与不负责的范围
 
-本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为 Skill 上下文、工具状态、模型流和可靠回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查、Skill 匹配、工具/MCP 循环和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理、长期记忆或 RAG。
+本模块在 Worker 中执行唯一通用 Agent，把 Run 上下文转换为记忆上下文、Skill 上下文、工具状态、模型流和可靠回复。它负责 LangGraph 节点、租约、Checkpoint、草稿覆盖、取消检查、长期记忆、上下文压缩、Skill 匹配、工具/MCP 循环和终态提交；不负责任务首次投递、HTTP 鉴权、Provider 凭据管理或 RAG。
 
 ## 2. 主要组件及依赖关系
 
 - Celery Worker：并发数默认 2，接收 `execute_run(run_id)`。
 - `RunLease`：竞争领取并在 Delta 写入时续租，隔离重复任务。
-- LangGraph：`load_context -> egress_guard -> skill_context -> tool_loop -> call_model -> persist_answer`。
+- LangGraph：`load_context -> egress_guard -> memory_context -> skill_context -> tool_loop -> call_model -> persist_answer`。
+- Memory Context：注入长期记忆、短期摘要和最近消息，成功 Run 后刷新摘要和长期记忆。
 - Skill Context：加载 `system/org/user` 三类 Skill，发出 `skill.*` 事件。
 - Tool Loop：在模型调用前执行内置 `calculator` 或 MCP 工具，发出 `tool.*` 和 `approval.required` 事件。
 - Provider Registry：提供 `mock` 或 `anthropic` 流；其中 Anthropic 由 LangChain 适配器承接兼容网关差异。
@@ -27,6 +28,7 @@ check_egress(messages) -> GuardDecision
 stream_model(state, cancel_token) -> AsyncIterator[str]
 maybe_run_tool_loop(run_id, messages, cancel_token) -> messages | cancelled
 maybe_apply_skill_context(run_id, messages, org_id, user_id) -> messages
+build_memory_context_messages(thread_id, org_id, user_id) -> messages
 flush_draft(run_id, content, delta) -> seq
 finish_run(run_id, outcome) -> None
 ```
@@ -40,6 +42,9 @@ finish_run(run_id, outcome) -> None
        |
        v
 [egress_guard] --阻断--> [persist_answer: failed]
+       | 允许
+       v
+[memory_context] --记忆DLP阻断--> [persist_answer: failed]
        | 允许
        v
 [skill_context] --Skill失败/DLP阻断--> [persist_answer: failed]
@@ -66,7 +71,11 @@ finish_run(run_id, outcome) -> None
     |                              +--run.started
     |                              +--before_model Checkpoint
     v
-[LangGraph] --通过 Egress Guard--> [Skill Context]
+[LangGraph] --通过 Egress Guard--> [Memory Context]
+    |                                  |
+    |                                  +--长期记忆/摘要/最近消息
+    v                                  v
+[Skill Context] <---------------- [压缩后上下文]
     |                                  |
     |                                  +--skill.matched/failed
     v                                  v
@@ -105,6 +114,8 @@ finish_run(run_id, outcome) -> None
     |
     +--Skill加载/DLP阻断--------------> [skill.failed + Run failed]
     |
+    +--记忆DLP阻断--------------------> [Run failed: MEMORY_DLP_BLOCKED]
+    |
     +--工具参数/超时/DLP/审批阻断-----> [tool.failed + Run failed]
     |
     +--进程崩溃-----------------------> [租约停止续期]
@@ -128,6 +139,7 @@ finish_run(run_id, outcome) -> None
 - Skill 匹配事件先落 MySQL 再发布 Redis，事件不包含 Skill 正文。
 - 工具结果回灌模型前再次做 DLP；命中后只记录规则编号和哈希，不写敏感原文。
 - Skill 正文注入模型前做 DLP；命中后只记录规则编号和哈希，不写敏感原文。
+- 长期记忆和会话摘要注入模型前做 DLP；压缩不删除完整历史消息。
 - Checkpoint 不包含 API Key、原始命中敏感文本或不必要的完整提示词。
 - LangGraph 节点保持显式边界；后续 Skill、MCP 和远程工具继续沿用同一租约协议。
 
@@ -147,10 +159,13 @@ finish_run(run_id, outcome) -> None
 | `TOOL_REQUIRE_APPROVAL` | `false` | 是否强制工具进入审批阻断 |
 | `MCP_ENABLED` | `true` | 是否启用 MCP 工具 |
 | `MCP_SERVERS_JSON` | `[]` | MCP Server 配置 |
+| `MCP_DATABASE_ENABLED` | `true` | 是否加载数据库 MCP 配置 |
 | `SKILL_ENABLED` | `true` | 是否启用 Skill 匹配 |
 | `SKILL_ROOT_DIR` | `skills` | 文件 Skill 根目录 |
 | `SKILL_MAX_MATCHES` | `5` | 单次 Run 最大命中 Skill 数 |
 | `SKILL_MAX_CONTENT_CHARS` | `8000` | 单个 Skill 最大正文字符数 |
+| `MEMORY_ENABLED` | `true` | 是否启用记忆上下文 |
+| `CONTEXT_RECENT_MESSAGES` | `12` | 最近原文消息数量 |
 
 ## 9. 测试场景
 
@@ -161,9 +176,10 @@ finish_run(run_id, outcome) -> None
 - 工具正常完成、审批阻断、参数非法、超时、DLP 阻断和取消竞态。
 - MCP stdio、streamable HTTP、协议错误和远端失败。
 - 三类 Skill 匹配、覆盖、DLP 阻断和上下文注入。
+- 长期记忆注入、自动抽取、摘要覆盖和上下文压缩。
 - Worker 在不同边界崩溃，租约过期后重投并覆盖旧草稿。
 - Redis 不可用时仍保存 MySQL 草稿，客户端通过 Snapshot 恢复。
 
 ## 10. 当前限制和后续扩展点
 
-当前图仍是单工具、单模型调用，不从具体 Token 继续，也不执行并行步骤。MCP 是短会话调用，Skill 管理 UI 和人工审批 API 尚未实现。Checkpoint 和通用事件信封为后续稳定 attempt、`plan.*`、`step.*`、更多 `tool.*` / `skill.*` 事件及工具循环预留边界。
+当前图仍是单工具、单模型调用，不从具体 Token 继续，也不执行并行步骤。RAG、复杂审批和多 Agent 尚未实现。Checkpoint 和通用事件信封为后续稳定 attempt、`plan.*`、`step.*`、更多 `tool.*` / `skill.*` 事件及工具循环预留边界。

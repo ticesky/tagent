@@ -98,6 +98,29 @@ trigger_keywords: 写作,润色
 
 如果要验证 `user` 私有 Skill，需要把目录名换成当前登录用户 ID。可先通过浏览器登录后访问 `/api/v1/auth/me`，或查 BFF 日志确认用户 ID。聊天里发送“帮我写作一段介绍”或 `{{skill:writer}} 帮我润色`，页面会显示 Skill 已匹配；若同名三类 Skill 都存在，应优先生效用户私有版本。
 
+如果要验证记忆与上下文压缩，登录后打开左侧“我的记忆”：
+
+```text
+新增：我喜欢回答先给结论
+聊天：以后帮我写方案都先列风险
+```
+
+成功 Run 后 Worker 会尝试自动抽取长期记忆；上下文过长时只压缩发给模型的上下文，完整历史消息仍保存在 MySQL。
+
+如果要验证 MCP 企业管理，admin 登录后打开左侧 “MCP”：
+
+```text
+streamable_http:
+  URL: https://mcp.example.com/mcp
+  Authorization 凭据: Bearer xxxx
+
+stdio:
+  command: python
+  args: -m your_mcp_server
+```
+
+凭据保存后不会回显。默认禁止 HTTP、127.0.0.1、localhost 和内网地址；本地调试假服务时可勾选“允许 HTTP”，并通过环境变量或管理接口显式放行私网 Host。
+
 启动全部服务：
 
 ```bash
@@ -196,6 +219,9 @@ MODEL_PROVIDER=anthropic
 ANTHROPIC_BASE_URL=你的真实base_url
 ANTHROPIC_API_KEY=你的真实key
 ANTHROPIC_MODEL=Claude Sonnet 4.6
+MEMORY_ENABLED=true
+MCP_DATABASE_ENABLED=true
+CREDENTIAL_ENCRYPTION_KEY=请替换成本地随机值
 ```
 
 分 4 个终端启动应用服务。

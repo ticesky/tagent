@@ -148,3 +148,118 @@ class SkillPackage(Base):
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class ThreadSummary(Base):
+    __tablename__ = "thread_summaries"
+    __table_args__ = (
+        UniqueConstraint("thread_id", name="uq_thread_summary_thread"),
+        Index("ix_thread_summary_thread_sequence", "thread_id", "covered_until_sequence"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("threads.id"), index=True)
+    covered_until_sequence: Mapped[int] = mapped_column(BigInteger, default=0)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    token_estimate: Mapped[int] = mapped_column(default=0)
+    checksum: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class UserMemory(Base):
+    __tablename__ = "user_memories"
+    __table_args__ = (
+        UniqueConstraint("org_id", "user_id", "content_hash", name="uq_user_memory_hash"),
+        Index("ix_user_memory_owner_status", "org_id", "user_id", "status", "updated_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(36), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    memory_type: Mapped[str] = mapped_column(String(50), default="fact")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    confidence: Mapped[int] = mapped_column(default=80)
+    source_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class MemoryAuditEvent(Base):
+    __tablename__ = "memory_audit_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(36), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    memory_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(50))
+    result: Mapped[str] = mapped_column(String(50), default="success")
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class McpServer(Base):
+    __tablename__ = "mcp_servers"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_mcp_server_org_name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(36), default="default", index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    transport: Mapped[str] = mapped_column(String(30))
+    command: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    args: Mapped[list[str]] = mapped_column(JSON, default=list)
+    cwd: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    env: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    inherit_env: Mapped[bool] = mapped_column(default=False)
+    url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    headers: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    risk_level: Mapped[str] = mapped_column(String(20), default="medium")
+    status: Mapped[str] = mapped_column(String(20), default="disabled", index=True)
+    allow_http: Mapped[bool] = mapped_column(default=False)
+    allow_private_hosts: Mapped[bool] = mapped_column(default=False)
+    allowed_hosts: Mapped[list[str]] = mapped_column(JSON, default=list)
+    pool_max_connections: Mapped[int] = mapped_column(default=4)
+    pool_idle_seconds: Mapped[int] = mapped_column(default=60)
+    tool_cache_ttl_seconds: Mapped[int] = mapped_column(default=60)
+    circuit_breaker_failures: Mapped[int] = mapped_column(default=3)
+    circuit_breaker_seconds: Mapped[int] = mapped_column(default=30)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class McpCredential(Base):
+    __tablename__ = "mcp_credentials"
+    __table_args__ = (
+        UniqueConstraint("server_id", "location", "key_name", name="uq_mcp_credential_key"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("mcp_servers.id"), index=True)
+    location: Mapped[str] = mapped_column(String(20))
+    key_name: Mapped[str] = mapped_column(String(120))
+    encrypted_value: Mapped[bytes] = mapped_column(LargeBinary(length=4096))
+    value_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class McpToolCache(Base):
+    __tablename__ = "mcp_tool_cache"
+    __table_args__ = (UniqueConstraint("server_id", "tool_name", name="uq_mcp_tool_cache"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("mcp_servers.id"), index=True)
+    tool_name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    input_schema: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class McpAuditEvent(Base):
+    __tablename__ = "mcp_audit_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(36), default="default", index=True)
+    server_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(50))
+    result: Mapped[str] = mapped_column(String(50), default="success")
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

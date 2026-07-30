@@ -4,7 +4,7 @@ import * as api from "./api";
 import { reduceRun, initialStream } from "./runReducer";
 import type { SkillEventState, ToolEventState } from "./runReducer";
 import { consumeRunEvents } from "./sse";
-import type { User } from "./types";
+import type { McpServer, MemoryItem, SkillPackage, User } from "./types";
 
 let initialAuthCheck: Promise<User | null> | null = null;
 
@@ -32,6 +32,9 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<"chat" | "memories" | "skills" | "mcp">(
+    "chat",
+  );
   const [stream, dispatch] = useReducer(reduceRun, initialStream);
   const [error, setError] = useState("");
   const abort = useRef<AbortController | null>(null);
@@ -159,6 +162,25 @@ export function App() {
           <strong>Tagent</strong>
           <button onClick={() => void newThread()}>新建会话</button>
         </header>
+        <div className="side-tabs">
+          <button className={activeView === "chat" ? "active" : ""} onClick={() => setActiveView("chat")}>
+            聊天
+          </button>
+          <button
+            className={activeView === "memories" ? "active" : ""}
+            onClick={() => setActiveView("memories")}
+          >
+            我的记忆
+          </button>
+          <button className={activeView === "skills" ? "active" : ""} onClick={() => setActiveView("skills")}>
+            Skill
+          </button>
+          {user.role === "admin" && (
+            <button className={activeView === "mcp" ? "active" : ""} onClick={() => setActiveView("mcp")}>
+              MCP
+            </button>
+          )}
+        </div>
         <nav>
           {threads.data?.map((t) => (
             <button
@@ -175,52 +197,260 @@ export function App() {
           <button onClick={() => void signOut()}>退出</button>
         </footer>
       </aside>
-      <main className="chat">
-        <section className="messages">
-          {!selected && <div className="empty">新建或选择一个会话开始交流</div>}
-          {messages.data?.map((m) => (
-            <article key={m.id} className={m.role}>
-              <b>{m.role === "user" ? "你" : "Agent"}</b>
-              <p>{m.content || "…"}</p>
-            </article>
-          ))}
-          {stream.runId &&
-            !["succeeded", "cancelled", "failed", "idle"].includes(
-              stream.status,
-            ) && (
-              <article className="assistant">
-                <b>Agent</b>
-                <p>{stream.content || "正在思考…"}</p>
+      {activeView === "chat" && (
+        <main className="chat">
+          <section className="messages">
+            {!selected && <div className="empty">新建或选择一个会话开始交流</div>}
+            {messages.data?.map((m) => (
+              <article key={m.id} className={m.role}>
+                <b>{m.role === "user" ? "你" : "Agent"}</b>
+                <p>{m.content || "…"}</p>
               </article>
-            )}
-        </section>
-        {stream.toolEvents.length > 0 && (
-          <ToolTimeline events={stream.toolEvents} />
-        )}
-        {stream.skillEvents.length > 0 && (
-          <SkillTimeline events={stream.skillEvents} />
-        )}
-        {error && <div className="error">{error}</div>}
-        {stream.runId && stream.status !== "idle" && (
-          <div className={`run-status ${stream.status}`}>
-            {stream.status === "queued" && "等待执行"}
-            {stream.status === "running" && "正在生成"}
-            {stream.status === "cancelling" && "正在停止"}
-            {stream.status === "cancelled" && "已停止"}
-            {stream.status === "failed" &&
-              `生成失败：${stream.error ?? "请重试"}`}
-          </div>
-        )}
-        <Composer
-          disabled={
-            !selected ||
-            ["queued", "running", "cancelling"].includes(stream.status)
-          }
-          onSend={send}
-          onStop={() => stream.runId && void api.cancelRun(stream.runId)}
-        />
-      </main>
+            ))}
+            {stream.runId &&
+              !["succeeded", "cancelled", "failed", "idle"].includes(
+                stream.status,
+              ) && (
+                <article className="assistant">
+                  <b>Agent</b>
+                  <p>{stream.content || "正在思考…"}</p>
+                </article>
+              )}
+          </section>
+          {stream.toolEvents.length > 0 && (
+            <ToolTimeline events={stream.toolEvents} />
+          )}
+          {stream.skillEvents.length > 0 && (
+            <SkillTimeline events={stream.skillEvents} />
+          )}
+          {error && <div className="error">{error}</div>}
+          {stream.runId && stream.status !== "idle" && (
+            <div className={`run-status ${stream.status}`}>
+              {stream.status === "queued" && "等待执行"}
+              {stream.status === "running" && "正在生成"}
+              {stream.status === "cancelling" && "正在停止"}
+              {stream.status === "cancelled" && "已停止"}
+              {stream.status === "failed" &&
+                `生成失败：${stream.error ?? "请重试"}`}
+            </div>
+          )}
+          <Composer
+            disabled={
+              !selected ||
+              ["queued", "running", "cancelling"].includes(stream.status)
+            }
+            onSend={send}
+            onStop={() => stream.runId && void api.cancelRun(stream.runId)}
+          />
+        </main>
+      )}
+      {activeView === "memories" && <MemoryPanel />}
+      {activeView === "skills" && <SkillPanel user={user} />}
+      {activeView === "mcp" && user.role === "admin" && <McpPanel />}
     </div>
+  );
+}
+
+function MemoryPanel() {
+  const client = useQueryClient();
+  const [content, setContent] = useState("");
+  const memories = useQuery({ queryKey: ["memories"], queryFn: api.listMemories });
+  async function add() {
+    const value = content.trim();
+    if (!value) return;
+    await api.createMemory(value);
+    setContent("");
+    await client.invalidateQueries({ queryKey: ["memories"] });
+  }
+  async function update(item: MemoryItem, next: string) {
+    await api.updateMemory(item.id, { content: next });
+    await client.invalidateQueries({ queryKey: ["memories"] });
+  }
+  async function remove(item: MemoryItem) {
+    await api.deleteMemory(item.id);
+    await client.invalidateQueries({ queryKey: ["memories"] });
+  }
+  return (
+    <main className="admin-page">
+      <h2>我的记忆</h2>
+      <p>这些长期记忆会参与后续上下文。你可以随时修改或删除。</p>
+      <div className="inline-form">
+        <input value={content} onChange={(e) => setContent(e.target.value)} placeholder="新增一条记忆…" />
+        <button onClick={() => void add()}>新增</button>
+      </div>
+      {memories.data?.map((item) => (
+        <MemoryEditor key={item.id} item={item} onSave={update} onDelete={remove} />
+      ))}
+    </main>
+  );
+}
+
+function MemoryEditor({
+  item,
+  onSave,
+  onDelete,
+}: {
+  item: MemoryItem;
+  onSave: (item: MemoryItem, value: string) => Promise<void>;
+  onDelete: (item: MemoryItem) => Promise<void>;
+}) {
+  const [value, setValue] = useState(item.content);
+  return (
+    <section className="admin-card">
+      <textarea value={value} onChange={(e) => setValue(e.target.value)} />
+      <small>
+        类型：{item.memory_type}，置信度：{item.confidence}，状态：{item.status}
+      </small>
+      <div className="row-actions">
+        <button onClick={() => void onSave(item, value)}>保存</button>
+        <button onClick={() => void onDelete(item)}>删除</button>
+      </div>
+    </section>
+  );
+}
+
+function SkillPanel({ user }: { user: User }) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState({
+    scope: user.role === "admin" ? "org" : "user",
+    skill_key: "",
+    name: "",
+    triggers: "",
+    content: "",
+  });
+  const [message, setMessage] = useState("");
+  const skills = useQuery({ queryKey: ["skills"], queryFn: api.listSkills });
+  async function create() {
+    await api.createSkill({
+      scope: draft.scope as "system" | "org" | "user",
+      skill_key: draft.skill_key,
+      name: draft.name || draft.skill_key,
+      content: draft.content,
+      trigger_keywords: draft.triggers.split(",").map((item) => item.trim()).filter(Boolean),
+    });
+    setDraft({ ...draft, skill_key: "", name: "", triggers: "", content: "" });
+    await client.invalidateQueries({ queryKey: ["skills"] });
+  }
+  async function toggle(item: SkillPackage) {
+    if (item.status === "active") await api.disableSkill(item.id);
+    else await api.enableSkill(item.id);
+    await client.invalidateQueries({ queryKey: ["skills"] });
+  }
+  async function validate(item: SkillPackage) {
+    const result = await api.validateSkill(item.id);
+    setMessage(result.ok ? "Skill 校验通过" : `Skill 校验失败：${result.errors.join("；")}`);
+  }
+  return (
+    <main className="admin-page">
+      <h2>Skill 管理</h2>
+      {message && <div className="notice">{message}</div>}
+      <section className="admin-card">
+        <div className="grid-form">
+          <select value={draft.scope} onChange={(e) => setDraft({ ...draft, scope: e.target.value })}>
+            {user.role === "admin" && <option value="system">system</option>}
+            {user.role === "admin" && <option value="org">org</option>}
+            <option value="user">user</option>
+          </select>
+          <input placeholder="skill_key" value={draft.skill_key} onChange={(e) => setDraft({ ...draft, skill_key: e.target.value })} />
+          <input placeholder="名称" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          <input placeholder="触发词，逗号分隔" value={draft.triggers} onChange={(e) => setDraft({ ...draft, triggers: e.target.value })} />
+        </div>
+        <textarea placeholder="SKILL.md 内容" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} />
+        <button onClick={() => void create()}>创建 Skill</button>
+      </section>
+      {skills.data?.map((item) => (
+        <section className="admin-card" key={item.id}>
+          <strong>{item.scope}/{item.skill_key}</strong>
+          <small>{item.name} · {item.status} · {item.trigger_keywords.join(",")}</small>
+          <pre>{item.content.slice(0, 300)}</pre>
+          <div className="row-actions">
+            <button onClick={() => void toggle(item)}>{item.status === "active" ? "停用" : "启用"}</button>
+            <button onClick={() => void validate(item)}>校验</button>
+          </div>
+        </section>
+      ))}
+    </main>
+  );
+}
+
+function McpPanel() {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState({
+    name: "",
+    transport: "streamable_http",
+    url: "",
+    command: "",
+    args: "",
+    credential: "",
+    risk: "medium",
+    allowHttp: false,
+  });
+  const [message, setMessage] = useState("");
+  const servers = useQuery({ queryKey: ["mcp-servers"], queryFn: api.listMcpServers });
+  async function create() {
+    const transport = draft.transport as "stdio" | "streamable_http";
+    await api.createMcpServer({
+      name: draft.name,
+      transport,
+      url: transport === "streamable_http" ? draft.url : undefined,
+      command: transport === "stdio" ? draft.command : undefined,
+      args: transport === "stdio" ? draft.args.split(" ").filter(Boolean) : [],
+      credential_headers: draft.credential ? { Authorization: draft.credential } : {},
+      risk_level: draft.risk as "low" | "medium" | "high",
+      status: "active",
+      allow_http: draft.allowHttp,
+    });
+    setDraft({ ...draft, name: "", url: "", command: "", args: "", credential: "" });
+    await client.invalidateQueries({ queryKey: ["mcp-servers"] });
+  }
+  async function test(item: McpServer) {
+    const result = await api.testMcpServer(item.id);
+    setMessage(result.ok ? `MCP 校验通过，缓存工具 ${result.tools.length} 个` : `MCP 校验失败：${result.message ?? result.error_code}`);
+  }
+  async function toggle(item: McpServer) {
+    await api.updateMcpServer(item.id, { status: item.status === "active" ? "disabled" : "active" });
+    await client.invalidateQueries({ queryKey: ["mcp-servers"] });
+  }
+  return (
+    <main className="admin-page">
+      <h2>MCP 管理</h2>
+      {message && <div className="notice">{message}</div>}
+      <section className="admin-card">
+        <div className="grid-form">
+          <input placeholder="名称" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          <select value={draft.transport} onChange={(e) => setDraft({ ...draft, transport: e.target.value })}>
+            <option value="streamable_http">streamable_http</option>
+            <option value="stdio">stdio</option>
+          </select>
+          <select value={draft.risk} onChange={(e) => setDraft({ ...draft, risk: e.target.value })}>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+          </select>
+          <label>
+            <input type="checkbox" checked={draft.allowHttp} onChange={(e) => setDraft({ ...draft, allowHttp: e.target.checked })} />
+            允许 HTTP
+          </label>
+        </div>
+        <input placeholder="streamable_http URL" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
+        <input placeholder="stdio command" value={draft.command} onChange={(e) => setDraft({ ...draft, command: e.target.value })} />
+        <input placeholder="stdio args，用空格分隔" value={draft.args} onChange={(e) => setDraft({ ...draft, args: e.target.value })} />
+        <input placeholder="Authorization 凭据，保存后不回显" value={draft.credential} onChange={(e) => setDraft({ ...draft, credential: e.target.value })} />
+        <button onClick={() => void create()}>创建 MCP Server</button>
+      </section>
+      {servers.data?.map((item) => (
+        <section className="admin-card" key={item.id}>
+          <strong>{item.name}</strong>
+          <small>{item.transport} · {item.risk_level} · {item.status}</small>
+          <small>{item.url ?? item.command}</small>
+          <small>凭据字段：{[...item.credential_header_names, ...item.credential_env_names].join(",") || "无"}</small>
+          <div className="row-actions">
+            <button onClick={() => void test(item)}>测试</button>
+            <button onClick={() => void toggle(item)}>{item.status === "active" ? "停用" : "启用"}</button>
+          </div>
+        </section>
+      ))}
+    </main>
   );
 }
 

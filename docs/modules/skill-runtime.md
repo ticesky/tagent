@@ -10,7 +10,7 @@
 - `apps/agent-worker/src/tagent_agent_worker/skills.py`：加载 MySQL 与文件目录 Skill、执行匹配、构建上下文。
 - `apps/agent-worker/src/tagent_agent_worker/tasks.py`：在工具循环与模型调用前注入 Skill，并发布 `skill.*` 事件。
 - `packages/event-contracts`：`skill.matched` 与 `skill.failed` 契约。
-- Web：只读展示 Skill 状态，不提供管理入口。
+- Web：只读展示运行时 Skill 状态，并提供简化 Skill 管理入口。
 
 ## 3. API 或内部接口
 
@@ -172,4 +172,4 @@ Skill 注入发生在模型调用前；如果用户取消已经到达，后续�
 
 ## 10. 当前限制和后续扩展点
 
-当前只实现运行时加载和只读事件展示，管理端上传、校验、启停和回滚 API 留到下一轮。后续会补 Skill 包校验、管理员/用户管理页面、版本锁定、审批发布、向量化自动匹配和按 Agent 绑定 Skill。
+当前已实现运行时加载、只读事件展示和简化管理入口；复杂版本回滚、审批发布、向量化自动匹配和按 Agent 绑定 Skill 留到后续。

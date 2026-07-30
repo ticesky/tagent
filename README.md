@@ -1,12 +1,12 @@
 # TAgent
 
-TAgent 是可在本机 Docker Compose 运行的单 Agent 平台。本阶段提供本地账号登录、会话、Mock/Claude 兼容模型流式回复、停止生成、断线恢复、内置工具、通用 MCP 工具调用，以及 `system` / `org` / `user` 三类 Skill 运行时；长期记忆、上下文压缩和 RAG 将在后续迭代实现。默认 Mock 模式无需外部模型密钥。
+TAgent 是可在本机 Docker Compose 运行的单 Agent 平台。本阶段提供本地账号登录、会话、Mock/Claude 兼容模型流式回复、停止生成、断线恢复、内置工具、MCP 工具与企业管理增强、`system` / `org` / `user` 三类 Skill 运行时与简化管理、长期记忆、短期摘要和上下文压缩；RAG 将在后续迭代实现。默认 Mock 模式无需外部模型密钥。
 
 ```text
 用户登录 -> 新建会话 -> 发送消息 -> 创建 Run
                                       |
                                       v
-                         Skill 匹配 / 工具 / MCP
+                    记忆压缩 / Skill / 工具 / MCP
                                       |
                                       v
                              LangGraph 调用模型

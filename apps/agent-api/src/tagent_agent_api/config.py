@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     run_event_retention_seconds: int = 3600
     sse_heartbeat_seconds: int = 15
     sse_poll_seconds: float = 0.2
+    # 本地企业版凭据托管使用应用层加密；生产应由 KMS/Secret Manager 注入高强度随机值。
+    credential_encryption_key: str = Field(
+        min_length=16, default="development-credential-key-change-me"
+    )
+    mcp_allow_http: bool = False
+    mcp_allow_private_hosts: bool = False
 
     @property
     def normalized_database_url(self) -> str:

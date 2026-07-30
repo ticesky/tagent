@@ -5,12 +5,15 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
 import httpx
+
+from tagent_agent_api.mcp_security import McpSecurityError, validate_mcp_http_url
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 McpTransport = Literal["stdio", "streamable_http"]
@@ -41,6 +44,14 @@ class McpServerConfig:
     timeout_seconds: float = 10.0
     enabled: bool = True
     risk_level: Literal["low", "medium", "high"] = "medium"
+    allow_http: bool = False
+    allow_private_hosts: bool = False
+    allowed_hosts: list[str] = field(default_factory=list)
+    pool_max_connections: int = 4
+    pool_idle_seconds: int = 60
+    tool_cache_ttl_seconds: int = 60
+    circuit_breaker_failures: int = 3
+    circuit_breaker_seconds: int = 30
 
 
 @dataclass(frozen=True)
@@ -109,6 +120,11 @@ def _parse_server_config(row: Mapping[str, Any]) -> McpServerConfig:
             timeout_seconds=timeout_seconds,
             enabled=bool(row.get("enabled", True)),
             risk_level=risk_level,  # type: ignore[arg-type]
+            pool_max_connections=int(row.get("pool_max_connections") or 4),
+            pool_idle_seconds=int(row.get("pool_idle_seconds") or 60),
+            tool_cache_ttl_seconds=int(row.get("tool_cache_ttl_seconds") or 60),
+            circuit_breaker_failures=int(row.get("circuit_breaker_failures") or 3),
+            circuit_breaker_seconds=int(row.get("circuit_breaker_seconds") or 30),
         )
 
     url = str(row.get("url") or "")
@@ -130,6 +146,14 @@ def _parse_server_config(row: Mapping[str, Any]) -> McpServerConfig:
         timeout_seconds=timeout_seconds,
         enabled=bool(row.get("enabled", True)),
         risk_level=risk_level,  # type: ignore[arg-type]
+        allow_http=bool(row.get("allow_http", False)),
+        allow_private_hosts=bool(row.get("allow_private_hosts", False)),
+        allowed_hosts=[str(item) for item in row.get("allowed_hosts") or []],
+        pool_max_connections=int(row.get("pool_max_connections") or 4),
+        pool_idle_seconds=int(row.get("pool_idle_seconds") or 60),
+        tool_cache_ttl_seconds=int(row.get("tool_cache_ttl_seconds") or 60),
+        circuit_breaker_failures=int(row.get("circuit_breaker_failures") or 3),
+        circuit_breaker_seconds=int(row.get("circuit_breaker_seconds") or 30),
     )
 
 
@@ -138,29 +162,19 @@ def mcp_risk_levels(raw_json: str | None) -> dict[str, Literal["low", "medium", 
 
 
 async def list_mcp_tools(raw_json: str | None) -> list[McpToolDescriptor]:
-    tools: list[McpToolDescriptor] = []
-    for config in load_mcp_server_configs(raw_json).values():
-        result = await _call_mcp_method(config, "tools/list", {})
-        rows = result.get("tools") if isinstance(result, dict) else None
-        if not isinstance(rows, list):
-            raise McpClientError("MCP_PROTOCOL_ERROR", "MCP tools/list 返回结构不合法")
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            raw_schema = row.get("inputSchema")
-            schema: dict[str, Any] = dict(raw_schema) if isinstance(raw_schema, dict) else {}
-            tools.append(
-                McpToolDescriptor(
-                    server_name=config.name,
-                    name=str(row.get("name") or ""),
-                    description=str(row.get("description") or ""),
-                    input_schema=schema,
-                )
-            )
-    return tools
+    return await _GLOBAL_POOL.list_tools(raw_json)
 
 
 async def call_mcp_tool(
+    raw_json: str | None,
+    server_name: str,
+    tool_name: str,
+    arguments: Mapping[str, Any],
+) -> str:
+    return await _GLOBAL_POOL.call_tool(raw_json, server_name, tool_name, arguments)
+
+
+async def _call_mcp_tool_without_pool(
     raw_json: str | None,
     server_name: str,
     tool_name: str,
@@ -178,6 +192,185 @@ async def call_mcp_tool(
     if isinstance(result, dict) and result.get("isError") is True:
         raise McpClientError("MCP_TOOL_FAILED", _extract_mcp_content(result) or "MCP 工具失败")
     return _extract_mcp_content(result)
+
+
+@dataclass
+class _PoolState:
+    config: McpServerConfig
+    session: Any = None
+    initialized: bool = False
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1))
+    last_used: float = 0.0
+    failure_count: int = 0
+    circuit_open_until: float = 0.0
+    tools_cache: list[McpToolDescriptor] = field(default_factory=list)
+    tools_cache_at: float = 0.0
+
+
+class McpConnectionPool:
+    def __init__(self) -> None:
+        self._states: dict[str, _PoolState] = {}
+        self._states_lock = asyncio.Lock()
+
+    async def list_tools(self, raw_json: str | None) -> list[McpToolDescriptor]:
+        tools: list[McpToolDescriptor] = []
+        for config in load_mcp_server_configs(raw_json).values():
+            state = await self._state(config)
+            now = time.monotonic()
+            if state.tools_cache and now - state.tools_cache_at < config.tool_cache_ttl_seconds:
+                tools.extend(state.tools_cache)
+                continue
+            result = await self._request(state, "tools/list", {})
+            rows = result.get("tools") if isinstance(result, dict) else None
+            if not isinstance(rows, list):
+                raise McpClientError("MCP_PROTOCOL_ERROR", "MCP tools/list 返回结构不合法")
+            cache: list[McpToolDescriptor] = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                raw_schema = row.get("inputSchema")
+                cache.append(
+                    McpToolDescriptor(
+                        server_name=config.name,
+                        name=str(row.get("name") or ""),
+                        description=str(row.get("description") or ""),
+                        input_schema=dict(raw_schema) if isinstance(raw_schema, dict) else {},
+                    )
+                )
+            state.tools_cache = cache
+            state.tools_cache_at = now
+            tools.extend(state.tools_cache)
+        return tools
+
+    async def call_tool(
+        self,
+        raw_json: str | None,
+        server_name: str,
+        tool_name: str,
+        arguments: Mapping[str, Any],
+    ) -> str:
+        configs = load_mcp_server_configs(raw_json)
+        config = configs.get(server_name)
+        if config is None:
+            raise McpClientError("MCP_SERVER_NOT_FOUND", f"未找到 MCP Server：{server_name}")
+        result = await self._request(
+            await self._state(config),
+            "tools/call",
+            {"name": tool_name, "arguments": dict(arguments)},
+        )
+        if isinstance(result, dict) and result.get("isError") is True:
+            raise McpClientError("MCP_TOOL_FAILED", _extract_mcp_content(result) or "MCP 工具失败")
+        return _extract_mcp_content(result)
+
+    async def _state(self, config: McpServerConfig) -> _PoolState:
+        await self._close_idle()
+        key = _config_key(config)
+        async with self._states_lock:
+            state = self._states.get(key)
+            if state is None:
+                state = _PoolState(
+                    config=config,
+                    semaphore=asyncio.Semaphore(max(1, config.pool_max_connections)),
+                )
+                self._states[key] = state
+            return state
+
+    async def _request(
+        self, state: _PoolState, method: str, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        now = time.monotonic()
+        if state.circuit_open_until > now:
+            raise McpClientError("MCP_CIRCUIT_OPEN", "MCP Server 暂时熔断")
+        async with state.semaphore:
+            async with state.lock:
+                try:
+                    session = await self._session(state)
+                    result = await session.request(method, params)
+                    state.failure_count = 0
+                    state.last_used = time.monotonic()
+                    return cast(dict[str, Any], result)
+                except McpClientError:
+                    await self._mark_failure(state)
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    await self._mark_failure(state)
+                    raise McpClientError("MCP_CONNECTION_FAILED", "MCP 连接失败") from exc
+
+    async def _session(self, state: _PoolState) -> Any:
+        if state.session is not None and state.initialized:
+            return state.session
+        config = state.config
+        if config.transport == "streamable_http":
+            try:
+                validate_mcp_http_url(
+                    config.url or "",
+                    allow_http=config.allow_http,
+                    allow_private_hosts=config.allow_private_hosts,
+                    allowed_hosts=config.allowed_hosts,
+                    resolve_dns=False,
+                )
+            except McpSecurityError as exc:
+                raise McpClientError(exc.code, exc.message) from exc
+            session: Any = _StreamableHttpMcpSession(config)
+        else:
+            session = _StdioMcpSession(config)
+        await session.__aenter__()
+        await session.initialize()
+        state.session = session
+        state.initialized = True
+        state.last_used = time.monotonic()
+        return session
+
+    async def _mark_failure(self, state: _PoolState) -> None:
+        state.failure_count += 1
+        if state.session is not None:
+            try:
+                await state.session.__aexit__(None, None, None)
+            finally:
+                state.session = None
+                state.initialized = False
+        if state.failure_count >= max(1, state.config.circuit_breaker_failures):
+            state.circuit_open_until = time.monotonic() + state.config.circuit_breaker_seconds
+
+    async def _close_idle(self) -> None:
+        now = time.monotonic()
+        for key, state in list(self._states.items()):
+            if state.session is None:
+                continue
+            if now - state.last_used <= state.config.pool_idle_seconds:
+                continue
+            async with state.lock:
+                idle_too_long = now - state.last_used > state.config.pool_idle_seconds
+                if state.session is not None and idle_too_long:
+                    await state.session.__aexit__(None, None, None)
+                    state.session = None
+                    state.initialized = False
+            if state.session is None and not state.tools_cache:
+                self._states.pop(key, None)
+
+
+def _config_key(config: McpServerConfig) -> str:
+    return json.dumps(
+        {
+            "name": config.name,
+            "transport": config.transport,
+            "command": config.command,
+            "args": config.args,
+            "cwd": config.cwd,
+            "url": config.url,
+            "headers": config.headers,
+            "env": config.env,
+            "allow_http": config.allow_http,
+            "allow_private_hosts": config.allow_private_hosts,
+            "allowed_hosts": config.allowed_hosts,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+
+_GLOBAL_POOL = McpConnectionPool()
 
 
 async def _call_mcp_method(
